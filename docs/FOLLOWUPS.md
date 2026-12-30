@@ -43,20 +43,6 @@ production Mac stop on its local edit, so it needs its own supervised rollout th
 `COMPOSE_ROLE_FILE` from a file outside the working tree, fail when it isn't set, and correct
 the comment.
 
-## /healthz reports the configured role, not the database's
-
-**Where:** `hrserv/routes/health.py`.
-
-**Symptom:** `node_role` comes from `NODE_ROLE`. A node rebuilt as a replica with a leftover
-`NODE_ROLE=primary` in `docker/.env` says `primary` while its database refuses writes, so the
-upload page can show that uploads are accepted when they fail.
-
-**Why deferred:** There is no replica yet, the runbook checks for it (`docs/FAILOVER.md` Step 7),
-and `hrfunc-web` and the uptime monitor depend on this response.
-
-**Resolve when:** before the first replica is seeded. Fix: report a problem when `NODE_ROLE`
-and `pg_is_in_recovery()` disagree.
-
 ## Postgres bridge IP range broadened beyond docker default
 
 **Where:** `docker/postgres/pg_hba.conf`
@@ -83,8 +69,8 @@ range. Both are easy to fix in pg_hba.conf after the fact.
 2026-07-15.
 
 **Still open:** the production monitor should match `"node_role":"primary"`, not just
-`"status":"ok"`. A node that boots as a replica stays green while refusing every
-upload. See `docs/MONITORING.md`.
+`"status":"ok"`. A healthy replica answers `ok` while refusing every upload, so the check
+would stay green if the hostname ever pointed at one. See `docs/MONITORING.md`.
 
 **Resolve when:** next time anyone opens the UptimeRobot dashboard (5 minutes).
 

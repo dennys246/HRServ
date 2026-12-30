@@ -163,8 +163,10 @@ async def close_pool(pool: asyncpg.Pool) -> None:
     await pool.close()
 
 
-async def ping(pool: asyncpg.Pool, *, timeout: float = 3.0) -> bool:
-    """Return True if the pool can execute a trivial query within `timeout` seconds.
+async def is_standby(pool: asyncpg.Pool, *, timeout: float = 3.0) -> bool | None:
+    """Whether Postgres is a read-only standby, or None if it doesn't answer in `timeout` seconds.
+
+    A promotion changes the answer while we run, so don't keep it for long.
 
     One budget covers waiting for a free connection and the query, so a pool that
     is fully busy, or a database that has stopped answering, reads as unhealthy
@@ -175,24 +177,23 @@ async def ping(pool: asyncpg.Pool, *, timeout: float = 3.0) -> bool:
     """
     try:
         async with asyncio.timeout(timeout), pool.acquire(timeout=timeout) as conn:
-            value = await conn.fetchval("SELECT 1")
-        return bool(value == 1)
+            return bool(await conn.fetchval("SELECT pg_is_in_recovery()"))
     except Exception:
-        logger.exception("Database ping failed")
-        return False
+        logger.exception("Database check failed")
+        return None
 
 
-class PingCache:
-    """Answers "is the database up?" from a recent ping instead of a new one each time.
+class StandbyCache:
+    """Answers `is_standby` from a recent check instead of a new one each time.
 
     /healthz is public and unauthenticated. Without this, every request to it took
     a connection from the same small pool the uploads use, so a flood of health
     checks could keep uploads waiting. With it, health checks use at most one
-    connection at a time and at most one ping per `ttl` seconds, however many
+    connection at a time and at most one check per `ttl` seconds, however many
     arrive. Failures are remembered for the same time, so a database that is down
     is not hammered either.
 
-    One instance lives on `app.state`. `ttl=0` pings on every call.
+    One instance lives on `app.state`. `ttl=0` checks on every call.
     """
 
     def __init__(self, ttl: float, *, clock: Callable[[], float] = time.monotonic) -> None:
@@ -200,20 +201,20 @@ class PingCache:
         self._clock = clock
         self._lock = asyncio.Lock()
         self._checked_at: float | None = None
-        self._ok = False
+        self._standby: bool | None = None
 
     def _fresh(self) -> bool:
         return self._checked_at is not None and self._clock() - self._checked_at < self._ttl
 
-    async def check(self, pool: asyncpg.Pool) -> bool:
+    async def check(self, pool: asyncpg.Pool) -> bool | None:
         if self._fresh():
-            return self._ok
+            return self._standby
         async with self._lock:
-            # Whoever held the lock may have just pinged on behalf of everyone waiting.
+            # Whoever held the lock may have just checked on behalf of everyone waiting.
             if not self._fresh():
-                self._ok = await ping(pool)
+                self._standby = await is_standby(pool)
                 self._checked_at = self._clock()
-            return self._ok
+            return self._standby
 
 
 async def find_active_api_key(pool: asyncpg.Pool, key_sha256: str) -> APIKeyRecord | None:

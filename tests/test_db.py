@@ -12,7 +12,7 @@ import asyncpg
 import pytest
 
 from hrserv.db import (
-    PingCache,
+    StandbyCache,
     SubmissionConflictError,
     SubmissionInsert,
     create_pool,
@@ -20,19 +20,19 @@ from hrserv.db import (
     find_active_api_key,
     insert_api_key,
     insert_submission,
-    ping,
+    is_standby,
 )
 
 pytestmark = pytest.mark.integration
 
 
-async def test_ping_true_on_healthy_pool(pool: asyncpg.Pool) -> None:
-    assert await ping(pool) is True
+async def test_is_standby_false_on_a_primary(pool: asyncpg.Pool) -> None:
+    assert await is_standby(pool) is False
 
 
-async def test_ping_false_on_closed_pool(pool: asyncpg.Pool) -> None:
+async def test_is_standby_none_when_unreachable(pool: asyncpg.Pool) -> None:
     await pool.close()
-    assert await ping(pool) is False
+    assert await is_standby(pool) is None
 
 
 async def test_find_active_api_key_excludes_revoked(pool: asyncpg.Pool) -> None:
@@ -108,13 +108,13 @@ async def test_insert_submission_refuses_other_bytes_under_a_taken_name(pool: as
     assert [tuple(r) for r in rows] == [(first_id, "0" * 64, {"v": "1"})]
 
 
-async def test_ping_gives_up_when_every_connection_is_busy(pool: asyncpg.Pool) -> None:
-    """The fixture's pool holds two connections; with both taken, ping must not wait forever."""
+async def test_is_standby_gives_up_when_every_connection_is_busy(pool: asyncpg.Pool) -> None:
+    """The fixture's pool holds two connections; with both taken, it must not wait forever."""
     async with pool.acquire(), pool.acquire():
         started = time.monotonic()
-        assert await ping(pool, timeout=0.2) is False
+        assert await is_standby(pool, timeout=0.2) is None
         assert time.monotonic() - started < 2
-    assert await ping(pool) is True
+    assert await is_standby(pool) is False
 
 
 class _Clock:
@@ -125,59 +125,59 @@ class _Clock:
         return self.now
 
 
-async def test_ping_cache_pings_once_for_a_burst_and_again_after_the_ttl(
+async def test_standby_cache_checks_once_for_a_burst_and_again_after_the_ttl(
     pool: asyncpg.Pool,
 ) -> None:
     clock = _Clock()
-    cache = PingCache(ttl=2.0, clock=clock)
-    with patch("hrserv.db.ping", wraps=ping) as counted:
+    cache = StandbyCache(ttl=2.0, clock=clock)
+    with patch("hrserv.db.is_standby", wraps=is_standby) as counted:
         results = await asyncio.gather(*(cache.check(pool) for _ in range(50)))
-        assert results == [True] * 50
+        assert results == [False] * 50
         assert counted.call_count == 1
 
         clock.now += 1.9
-        assert await cache.check(pool) is True
+        assert await cache.check(pool) is False
         assert counted.call_count == 1
 
         clock.now += 0.2
-        assert await cache.check(pool) is True
+        assert await cache.check(pool) is False
         assert counted.call_count == 2
 
 
-async def test_ping_cache_remembers_a_failure_then_notices_recovery(pool: asyncpg.Pool) -> None:
+async def test_standby_cache_remembers_a_failure_then_notices_recovery(pool: asyncpg.Pool) -> None:
     clock = _Clock()
-    cache = PingCache(ttl=2.0, clock=clock)
-    answers = [False, True]
+    cache = StandbyCache(ttl=2.0, clock=clock)
+    answers: list[bool | None] = [None, False]
 
-    async def fake_ping(_pool: asyncpg.Pool) -> bool:
+    async def fake_check(_pool: asyncpg.Pool) -> bool | None:
         return answers.pop(0)
 
-    with patch("hrserv.db.ping", fake_ping):
-        assert await cache.check(pool) is False
-        assert await cache.check(pool) is False
+    with patch("hrserv.db.is_standby", fake_check):
+        assert await cache.check(pool) is None
+        assert await cache.check(pool) is None
         assert len(answers) == 1
         clock.now += 2.1
-        assert await cache.check(pool) is True
+        assert await cache.check(pool) is False
 
 
-async def test_ping_cache_survives_a_cancelled_check(pool: asyncpg.Pool) -> None:
+async def test_standby_cache_survives_a_cancelled_check(pool: asyncpg.Pool) -> None:
     """A health request whose caller hangs up mid-check must not leave the cache locked."""
-    cache = PingCache(ttl=2.0)
+    cache = StandbyCache(ttl=2.0)
     started = asyncio.Event()
 
-    async def hung_ping(_pool: asyncpg.Pool) -> bool:
+    async def hung_check(_pool: asyncpg.Pool) -> bool:
         started.set()
         await asyncio.sleep(60)
-        return True
+        return False
 
-    with patch("hrserv.db.ping", hung_ping):
+    with patch("hrserv.db.is_standby", hung_check):
         task = asyncio.create_task(cache.check(pool))
         await started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    assert await asyncio.wait_for(cache.check(pool), timeout=5) is True
+    assert await asyncio.wait_for(cache.check(pool), timeout=5) is False
 
 
 class _StallableProxy:
@@ -212,7 +212,7 @@ class _StallableProxy:
             task.cancel()
 
 
-async def test_ping_gives_up_on_a_database_that_stops_answering(database_url: str) -> None:
+async def test_is_standby_gives_up_on_a_database_that_stops_answering(database_url: str) -> None:
     """The realistic outage: connections stay open and nothing comes back. Bounded at twice
     the timeout, because the stalled connection still has to be handed back to the pool."""
     target = urlsplit(database_url)
@@ -226,24 +226,24 @@ async def test_ping_gives_up_on_a_database_that_stops_answering(database_url: st
     )
     proxied = await create_pool(via_proxy, min_size=1, max_size=2)
     try:
-        assert await ping(proxied, timeout=0.5) is True
+        assert await is_standby(proxied, timeout=0.5) is False
 
         proxy.stalled = True
         started = time.monotonic()
-        assert await asyncio.wait_for(ping(proxied, timeout=0.5), timeout=10) is False
+        assert await asyncio.wait_for(is_standby(proxied, timeout=0.5), timeout=10) is None
         assert time.monotonic() - started < 2
 
         proxy.stalled = False
-        assert await asyncio.wait_for(ping(proxied, timeout=2), timeout=10) is True
+        assert await asyncio.wait_for(is_standby(proxied, timeout=2), timeout=10) is False
     finally:
         proxied.terminate()
         proxy.stop()
         server.close()
 
 
-async def test_ping_cache_with_zero_ttl_pings_every_time(pool: asyncpg.Pool) -> None:
-    cache = PingCache(ttl=0)
-    with patch("hrserv.db.ping", wraps=ping) as counted:
+async def test_standby_cache_with_zero_ttl_checks_every_time(pool: asyncpg.Pool) -> None:
+    cache = StandbyCache(ttl=0)
+    with patch("hrserv.db.is_standby", wraps=is_standby) as counted:
         await cache.check(pool)
         await cache.check(pool)
     assert counted.call_count == 2

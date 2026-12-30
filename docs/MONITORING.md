@@ -15,9 +15,11 @@ error. HRServ is the only receiver, so nothing else catches the upload.
 A 503 with `"db": false` means that check failed: the database is down, or every connection
 was busy for 3 seconds, in which case uploads are stalled too.
 
-`/healthz` can be green while uploads fail: a node that boots as a replica answers
-200 and refuses uploads with 503. To catch that, also match `"node_role":"primary"`
-on the production monitor.
+`/healthz` answers 503 when the database is down, or when it doesn't match the node's role: a
+"primary" on a read-only standby, or a "replica" on a database that isn't one. It is still
+green on a healthy replica, which refuses uploads. So the production monitor must alert on
+**both** a status other than 200 and a missing `"node_role":"primary"`. The keyword alone is
+not enough: a primary whose database is down still says `primary`, with a 503.
 
 Recommended (any of these work; pick whichever you'll actually keep
 running):
@@ -35,8 +37,8 @@ Setup (UptimeRobot example):
    - Type: Keyword
    - URL: `https://api.hrfunc.org/healthz`
    - Interval: 5 minutes
-   - Alert when the keyword `"node_role":"primary"` is missing
-     (HRServ answers 503 when its database is down)
+   - Alert when the keyword `"node_role":"primary"` is missing, and on a 503
+     (HRServ answers 503 when its database is down or doesn't match its role)
 3. Alert contacts: your email + SMS
 4. Add a second monitor for `https://hrfunc.org/` (or `www.hrfunc.org/`)
    — covers the frontend's availability too

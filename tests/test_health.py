@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 import asyncpg
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
+
+from hrserv.config import NodeRole, Settings
+from hrserv.db import create_pool
+from hrserv.main import create_app
+from tests.postgres_pair import PostgresPair, new_pair_location
 
 pytestmark = pytest.mark.integration
 
@@ -19,16 +26,79 @@ async def test_healthz_returns_200_when_db_up(client_primary: AsyncClient) -> No
     assert body == {"status": "ok", "db": True, "node_role": "primary"}
 
 
-async def test_healthz_replica_role_in_body(client_replica: AsyncClient) -> None:
-    r = await client_replica.get("/healthz")
+@pytest.fixture(scope="module")
+def postgres_pair() -> Iterator[PostgresPair]:
+    pair = PostgresPair(*new_pair_location())
+    try:
+        pair.seed()
+        yield pair
+    finally:
+        pair.remove()
+
+
+@asynccontextmanager
+async def _node(role: NodeRole, dsn: str) -> AsyncIterator[AsyncClient]:
+    settings = Settings(
+        database_url=dsn,
+        node_role=role,
+        require_cf_access_headers=False,
+        healthz_cache_seconds=0,
+    )
+    app = create_app(settings=settings)
+    app.state.settings = settings
+    app.state.pool = await create_pool(dsn, min_size=1, max_size=1)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            yield client
+    finally:
+        await app.state.pool.close()
+
+
+async def test_healthz_replica_on_a_standby_is_healthy(postgres_pair: PostgresPair) -> None:
+    async with _node(NodeRole.REPLICA, postgres_pair.dsn("standby")) as client:
+        r = await client.get("/healthz")
     assert r.status_code == 200
-    assert r.json()["node_role"] == "replica"
+    assert r.json() == {"status": "ok", "db": True, "node_role": "replica"}
+
+
+async def test_healthz_primary_role_on_a_standby_is_not_healthy(
+    postgres_pair: PostgresPair, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A leftover NODE_ROLE=primary: the database would refuse every upload, so
+    nothing may tell a monitor or the upload page that this node is a primary."""
+    async with _node(NodeRole.PRIMARY, postgres_pair.dsn("standby")) as client:
+        r = await client.get("/healthz")
+        head = await client.head("/healthz")
+    assert r.status_code == head.status_code == 503
+    assert r.json() == {"status": "degraded", "db": True, "node_role": "replica"}
+    assert "NODE_ROLE is primary but Postgres is a standby" in caplog.text
+
+
+async def test_healthz_replica_role_on_a_writable_database_is_not_healthy(
+    client_replica: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A primary that lost its role setting, or a replica on an empty volume. It
+    refuses every upload, which used to look healthy."""
+    r = await client_replica.get("/healthz")
+    assert r.status_code == 503
+    assert r.json() == {"status": "degraded", "db": True, "node_role": "replica"}
+    assert "NODE_ROLE is replica but Postgres is not a standby" in caplog.text
+
+
+async def test_healthz_notices_a_promotion_without_a_restart(postgres_pair: PostgresPair) -> None:
+    # Last user of the module's pair: it ends the standby for good.
+    async with _node(NodeRole.PRIMARY, postgres_pair.dsn("standby")) as client:
+        assert (await client.get("/healthz")).status_code == 503
+        postgres_pair.sql("standby", "SELECT pg_promote(true, 30)")
+        r = await client.get("/healthz")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok", "db": True, "node_role": "primary"}
 
 
 async def test_healthz_returns_503_when_db_unreachable(
     client_primary: AsyncClient, pool: asyncpg.Pool
 ) -> None:
-    # Close the pool to simulate DB unavailability; ping() catches and returns False.
+    # Close the pool to simulate DB unavailability; is_standby() catches and returns None.
     await pool.close()
     r = await client_primary.get("/healthz")
     assert r.status_code == 503
@@ -76,7 +146,7 @@ async def test_a_flood_of_health_checks_costs_one_database_check(
     """/healthz is public; it must not be able to occupy the pool that uploads need."""
     from hrserv import db
 
-    with patch("hrserv.db.ping", wraps=db.ping) as counted:
+    with patch("hrserv.db.is_standby", wraps=db.is_standby) as counted:
         responses = await asyncio.gather(*(client_primary.get("/healthz") for _ in range(40)))
     assert {r.status_code for r in responses} == {200}
     assert counted.call_count == 1
@@ -107,7 +177,7 @@ async def test_healthz_cache_setting_reaches_the_app(pool: asyncpg.Pool, databas
     app.state.pool = pool
     app.state.settings = settings
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        with patch("hrserv.db.ping", wraps=db.ping) as counted:
+        with patch("hrserv.db.is_standby", wraps=db.is_standby) as counted:
             await client.get("/healthz")
             await client.get("/healthz")
     assert counted.call_count == 2

@@ -13,16 +13,15 @@ import os
 import re
 import shutil
 import subprocess
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-PG_TOOLS = ["initdb", "pg_ctl", "pg_basebackup", "psql"]
+from tests.postgres_pair import PostgresPair, need, new_pair_location
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKER_SHIM = r"""#!/bin/bash
 echo "$*" >> "$SHIM_DIR/docker.log"
 [[ "$1" == compose ]] || exit 64
@@ -45,77 +44,15 @@ esac
 """
 
 
-def _pg_bin() -> Path | None:
-    candidates = [Path("/usr/lib/postgresql/16/bin"), Path("/opt/homebrew/opt/postgresql@16/bin")]
-    if found := shutil.which("initdb"):
-        candidates.append(Path(found).parent)
-    return next((c for c in candidates if all((c / t).exists() for t in PG_TOOLS)), None)
-
-
-def _need(ok: object, what: str) -> None:
-    if not ok and os.environ.get("CI"):
-        pytest.fail(f"CI must have {what}: a skip would hide that failover is untested")
-    if not ok:
-        pytest.skip(f"needs {what}")
-
-
 @dataclass
-class Pair:
+class Pair(PostgresPair):
     """A primary and its standby, plus a sandboxed checkout of the script."""
 
-    root: Path
-    pg_bin: Path
-    port: int
     env: dict[str, str] = field(default_factory=dict)
 
     @property
     def dotenv(self) -> Path:
         return self.root / "repo" / "docker" / ".env"
-
-    def pg(self, tool: str, *args: str) -> None:
-        # macOS refuses to start Postgres without an explicit locale.
-        env = {**os.environ, "LC_ALL": "C"}
-        subprocess.run(
-            [self.pg_bin / tool, *args], check=True, capture_output=True, timeout=60, env=env
-        )
-
-    def start(self, node: str, port: int) -> None:
-        options = f"-p {port} -c listen_addresses='' -c unix_socket_directories={self.sock}"
-        log = str(self.root / f"{node}.log")
-        self.pg("pg_ctl", "-D", str(self.root / node), "-w", "-l", log, "-o", options, "start")
-
-    @property
-    def sock(self) -> Path:
-        return self.root / "sock"
-
-    def stop(self, node: str) -> None:
-        subprocess.run(
-            [self.pg_bin / "pg_ctl", "-D", self.root / node, "-m", "fast", "-w", "stop"],
-            capture_output=True,
-            check=False,
-            timeout=60,
-        )
-
-    def sql(self, node: str, query: str, db: str = "hrserv") -> str:
-        port = self.port if node == "primary" else self.port + 1
-        where = ["-h", self.sock, "-p", str(port), "-U", "postgres", "-d", db]
-        return subprocess.run(
-            [self.pg_bin / "psql", *where, "-v", "ON_ERROR_STOP=1", "-qtAc", query],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        ).stdout.strip()
-
-    def wait_until(self, node: str, query: str, expected: str) -> None:
-        deadline = time.monotonic() + 30
-        while self.sql(node, query) != expected:
-            assert time.monotonic() < deadline, f"{query} never became {expected}"
-            time.sleep(0.1)
-
-    def fence(self) -> None:
-        self.stop("primary")
-        self.wait_until("standby", "SELECT count(*) FROM pg_stat_wal_receiver", "0")
 
     def promote(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -127,24 +64,16 @@ class Pair:
             timeout=60,
         )
 
-    def in_recovery(self) -> bool:
-        return self.sql("standby", "SELECT pg_is_in_recovery()") == "t"
-
     def app_role(self) -> str:
         return (self.root / "app_role").read_text().strip()
 
 
 @pytest.fixture
-def pair(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Pair]:
-    pg_bin = _pg_bin()
-    _need(pg_bin, "Postgres 16 server tools")
-    assert pg_bin is not None
-    # A short path: Unix socket names are limited to about 100 characters.
-    root = Path(subprocess.check_output(["mktemp", "-d", "/tmp/hrpXXXXXX"], text=True).strip())
-    # The port only names the socket file, which is in this test's own folder.
-    p = Pair(root, pg_bin, port=5432)
+def pair() -> Iterator[Pair]:
+    p = Pair(*new_pair_location())
+    root = p.root
     try:
-        for d in ("sock", "bin", "repo/docker", "repo/scripts"):
+        for d in ("bin", "repo/docker", "repo/scripts"):
             (root / d).mkdir(parents=True)
         shutil.copy(REPO_ROOT / "scripts" / "promote_replica.sh", root / "repo" / "scripts")
         p.dotenv.write_text("POSTGRES_PASSWORD=a=b$c\n# NODE_ROLE=comment\nTUNNEL_TOKEN=t\n")
@@ -157,20 +86,12 @@ def pair(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Pair]:
             "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
             "HOME": str(root),
             "SHIM_DIR": str(root),
-            "PG_BIN": str(pg_bin),
+            "PG_BIN": str(p.pg_bin),
             "STANDBY_PORT": str(p.port + 1),
             "ROLE_WAIT_SECS": "3",
         }
 
-        p.pg("initdb", "-D", str(root / "primary"), "-U", "postgres", "-A", "trust", "-E", "UTF8")
-        p.start("primary", p.port)
-        p.sql("primary", "CREATE DATABASE hrserv", db="postgres")
-        for migration in sorted((REPO_ROOT / "migrations").glob("*.sql")):
-            p.sql("primary", migration.read_text())
-        conninfo = f"host={p.sock} port={p.port} user=postgres"
-        p.pg("pg_basebackup", "-d", conninfo, "-D", str(root / "standby"), "-R", "-c", "fast")
-        p.start("standby", p.port + 1)
-        p.wait_until("standby", "SELECT status FROM pg_stat_wal_receiver", "streaming")
+        p.seed()
         p.sql(
             "primary",
             """INSERT INTO hrf_submissions (stored_filename, size_bytes, content_sha256, content)
@@ -179,9 +100,7 @@ def pair(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Pair]:
         p.wait_until("standby", "SELECT count(*) FROM hrf_submissions", "1")
         yield p
     finally:
-        p.stop("standby")
-        p.stop("primary")
-        shutil.rmtree(root)
+        p.remove()
 
 
 def test_promotes_and_keeps_every_submission(pair: Pair) -> None:
@@ -307,7 +226,7 @@ def test_fails_if_hrserv_does_not_become_primary(pair: Pair) -> None:
 
 
 def _compose_config(role_file: str, tmp_path: Path, dotenv: str = "") -> dict[str, object]:
-    _need(shutil.which("docker"), "docker compose")
+    need(shutil.which("docker"), "docker compose")
     env_file = tmp_path / ".env"
     names = ["POSTGRES_PASSWORD", "HRSERV_DB_PASSWORD", "REPLICATOR_PASSWORD", "TUNNEL_TOKEN"]
     names += ["TAILSCALE_IP", "PRIMARY_TAILSCALE_IP", "REPLICA_TAILSCALE_IP"]
