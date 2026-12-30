@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
 from hrserv import __version__
+from hrserv.access import AccessVerifier
 from hrserv.config import Settings, load_settings
 from hrserv.db import StandbyCache, close_pool, create_pool_with_retry
 from hrserv.routes import health, ingest
@@ -49,6 +50,23 @@ async def _unhandled_exception_to_plaintext(_request: Request, exc: Exception) -
     return PlainTextResponse(content="Internal server error", status_code=500)
 
 
+def _access_verifier(settings: Settings) -> AccessVerifier | None:
+    """Build the Access token check, or refuse to start half-configured.
+
+    Checked here and not in Settings so that tools which only need the database,
+    such as hrserv-mint-key, do not need the Access values.
+    """
+    if not settings.require_cf_access_headers:
+        return None
+    if not (settings.cf_access_team_domain and settings.cf_access_aud):
+        raise RuntimeError(
+            "REQUIRE_CF_ACCESS_HEADERS is true, so CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD "
+            "must both be set. Without them the Access token cannot be verified. "
+            "See docs/OPERATIONS.md."
+        )
+    return AccessVerifier(settings.cf_access_team_domain, settings.cf_access_aud)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build a FastAPI app. Settings can be injected for tests."""
     if settings is None:
@@ -74,6 +92,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         app.state.pool = pool
         app.state.settings = settings
+        verifier: AccessVerifier | None = app.state.access_verifier
+        if verifier is not None:
+            # Not awaited: a network that is not up yet at boot must not hold up startup.
+            verifier.refresh_in_background()
         logger.info(
             "HRServ %s started; node_role=%s db_pool=%d-%d",
             __version__,
@@ -84,6 +106,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if verifier is not None:
+                await verifier.aclose()
             await close_pool(pool)
             logger.info("HRServ stopped")
 
@@ -99,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=None,
     )
     app.state.db_health = StandbyCache(settings.healthz_cache_seconds)
+    app.state.access_verifier = _access_verifier(settings)
 
     # CORS is scoped to safe, idempotent methods so widening cors_origins can
     # never expose POST /upload_json to a browser caller. The frontend uses this

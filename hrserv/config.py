@@ -5,11 +5,14 @@ Settings are read once at startup and exposed via dependency injection.
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import Annotated
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_TEAM_DOMAIN = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com")
 
 
 class NodeRole(StrEnum):
@@ -54,9 +57,26 @@ class Settings(BaseSettings):
     require_cf_access_headers: bool = Field(
         default=True,
         description=(
-            "If true, ingest rejects 401 when the Cloudflare Access JWT/email headers are "
-            "absent. Defense in depth in case the Access policy is misconfigured. Disable "
-            "only in local dev/tests."
+            "If true, ingest accepts a request only if it carries a Cloudflare Access token "
+            "signed by this team for this application (see the next two settings, which are "
+            "then required). Defense in depth in case the Access policy is misconfigured or "
+            "bypassed. Disable only in local dev/tests."
+        ),
+    )
+
+    cf_access_team_domain: str | None = Field(
+        default=None,
+        description=(
+            "The Zero Trust team domain, e.g. myteam.cloudflareaccess.com. Tokens must be "
+            "issued by it, and its public keys are fetched from it."
+        ),
+    )
+
+    cf_access_aud: str | None = Field(
+        default=None,
+        description=(
+            "The Application Audience (AUD) tag of the Access application in front of "
+            "/upload_json. A token for any other application is refused."
         ),
     )
 
@@ -93,6 +113,26 @@ class Settings(BaseSettings):
             "POST surface to browsers."
         ),
     )
+
+    @field_validator("cf_access_team_domain", "cf_access_aud", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, v: object) -> object:
+        # Compose passes an unset variable through as an empty string.
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
+
+    @field_validator("cf_access_team_domain")
+    @classmethod
+    def _team_domain_is_a_cloudflare_host(cls, v: str | None) -> str | None:
+        # The keys that decide who may upload are fetched from this host, so it
+        # must be a Cloudflare Access one and nothing else: no scheme, path or port.
+        if v is not None and not _TEAM_DOMAIN.fullmatch(v):
+            raise ValueError(
+                "CF_ACCESS_TEAM_DOMAIN must look like myteam.cloudflareaccess.com "
+                "(no https://, no path)"
+            )
+        return v
 
     @field_validator("cors_origins", mode="before")
     @classmethod

@@ -41,7 +41,11 @@ Every write to `/upload_json` must clear all three:
 1. **Cloudflare Access service token** at the edge. Validates
    `CF-Access-Client-Id` + `CF-Access-Client-Secret`. Misconfigured request
    never reaches the origin. Configured per-app in the Cloudflare dashboard
-   (`hrserv-upload` Access app with `Service Auth` policy).
+   (`hrserv-upload` Access app with `Service Auth` policy). HRServ then
+   verifies the token Access signs for the request (signature, issuer,
+   audience, expiry), so a request that got round Access, or a forged
+   `Cf-Access-*` header, is refused: `docs/OPERATIONS.md` §"Cloudflare Access
+   token check".
 2. **App-level `x-api-key`** looked up by HRServ in the `api_keys` table by
    its SHA-256. Plaintext is one-time-mint via `scripts/mint_key.py`; only
    the hash ever persists server-side. Scope check requires `ingest`.

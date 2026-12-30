@@ -16,6 +16,7 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "python-multipart>=0.0.20",
+    "pyjwt[crypto]>=2.9",
 ]
 
 [project.scripts]

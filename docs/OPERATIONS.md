@@ -119,6 +119,11 @@ dc build hrserv           # only if hrserv/ Python code changed
 dc up -d                  # compose detects changes and recreates only what's needed
 ```
 
+If the new code needs a value in `docker/.env` that the node doesn't have yet, add it before
+`dc up -d`: the old container is replaced either way, and `hrserv` won't start without it. The
+first such release is the Access token check, which needs `CF_ACCESS_TEAM_DOMAIN` and
+`CF_ACCESS_AUD` (§"Cloudflare Access token check").
+
 ### Inspect a specific submission
 
 ```bash
@@ -371,6 +376,56 @@ an active row in `api_keys`, or that row was revoked, or this node has a differe
 database from the one the key was minted in (keys don't carry over to a fresh
 primary). Compare the two with `docs/KEY_ROTATION.md` §"Verifying values match".
 
+### Cloudflare Access token check
+
+Cloudflare Access signs a token for every request it lets through. HRServ verifies it
+on each upload: the signature against the team's public keys, and that it was issued
+for the upload application. A request that reaches HRServ some other way, or with a
+made-up `Cf-Access-*` header, is refused whatever API key it carries.
+
+Two values in `docker/.env` make this work, the same on every node:
+
+- `CF_ACCESS_TEAM_DOMAIN`: Zero Trust dashboard, Settings, the team domain, written as
+  `your-team.cloudflareaccess.com` with no `https://`.
+- `CF_ACCESS_AUD`: Zero Trust dashboard, Access, Applications, the application that
+  covers `/upload_json`, "Application Audience (AUD) Tag".
+
+`hrserv` refuses to start if either is missing, and its log names them:
+`dc logs hrserv | grep CF_ACCESS`. Postgres and the tunnel still start, so
+`api.hrfunc.org/healthz` answers 502 until it is fixed. After changing them,
+`dc up -d hrserv`.
+
+A wrong value is quieter than a missing one: `hrserv` starts, `/healthz` stays green, and
+every upload is refused. So after setting or changing either value, check both:
+
+1. The team domain: `dc logs hrserv | grep 'Cloudflare Access keys'` must show
+   "Holding N Cloudflare Access keys" from this start, and no "Could not fetch".
+2. The AUD tag: send an upload request through Access with the real service token and a
+   made-up API key. It writes nothing, because the token is checked before the key:
+
+   ```bash
+   curl -sS -X POST https://api.hrfunc.org/upload_json \
+     -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+     -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
+     -H "X-API-Key: not-a-real-key"
+   ```
+
+   "Invalid API key" means the token check passed. "Cloudflare Access token is not valid"
+   means `CF_ACCESS_AUD` is wrong. On a replica this can't be tried, because a replica
+   refuses uploads before it looks at the token: compare its two values with the primary's.
+
+HRServ fetches the team's public keys from
+`https://<team domain>/cdn-cgi/access/certs` and keeps them in memory, so the `hrserv`
+container needs outbound HTTPS. It fetches them at startup and again when they are an
+hour old; if Cloudflare can't be reached it goes on using the ones it has. Cloudflare
+rotates the keys about every six weeks; a new one is picked up by itself.
+
+| What the frontend shows | Meaning |
+|---|---|
+| "Cloudflare Access headers missing" | The request reached HRServ without passing through Access: check the tunnel's hostname and the Access application's path |
+| "Cloudflare Access token is not valid" | Passed through Access, but for another application or team: `CF_ACCESS_AUD` or `CF_ACCESS_TEAM_DOMAIN` is wrong. `dc logs hrserv \| grep 'token refused'` gives the reason |
+| "Cannot verify Cloudflare Access right now" | HRServ doesn't hold the key that signed the token and could not fetch it: check outbound HTTPS from the container, and that the team domain is spelled right. It tries again after ten seconds |
+
 ### Symptom: replication lag growing
 
 (Applies once a replica is streaming.) Check `pg_stat_replication` on the primary
@@ -403,7 +458,8 @@ The hrfunc-web service runs on Render:
   | Status | Likely cause |
   |---|---|
   | 401 `Invalid API key` | `HRFUNC_API_KEY` doesn't match an active key (`docs/KEY_ROTATION.md`) |
-  | 401 or 403, other text | Cloudflare Access refused the service token; check `HRFUNC_ACCESS_*` |
+  | 401 or 403 from Cloudflare | Access refused the service token; check `HRFUNC_ACCESS_*` |
+  | 401 or 503 naming Cloudflare Access, plain text | HRServ's own token check: §"Cloudflare Access token check" |
   | 400 | The JSON was rejected; the body says why |
   | 413 | Over 5 MB once the envelope is added |
   | 503 `Node is not the write primary` | The node is running as a replica (see that symptom above) |
