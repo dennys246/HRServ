@@ -2,8 +2,8 @@
 # Substitute the peer's tailnet IP into docker/postgres/pg_hba.conf.
 #
 # pg_hba.conf does NOT support environment-variable expansion at Postgres
-# startup, so we fill in the concrete IP at deploy-time and commit the result
-# alongside the per-host .env. (The shipped template uses a deliberately
+# startup, so we fill in the concrete IP at deploy-time. Never commit the
+# result: this repo is public. (The shipped template uses a deliberately
 # invalid placeholder so a missed substitution fails loudly — Postgres will
 # refuse to load the hba file and the container crashloops, which is what
 # we want operators to notice.)

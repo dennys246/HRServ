@@ -1,15 +1,14 @@
 # API key rotation
 
-Procedure for rotating an HRServ API key without breaking uploads. The
-key in question is the `flask-frontend` argon2 hash row in `api_keys` on
-HRServ, and the corresponding plaintext in Render's
-`HRFUNC_API_KEY_HRSERV` env var.
+Procedure for rotating an HRServ API key without breaking uploads. The key
+lives in two places that must agree byte-for-byte: its argon2 hash is a row in
+`api_keys` on HRServ, and its plaintext is `HRFUNC_API_KEY` on hrfunc-web's Render
+service. (Before the 2026-05-14 cutover the Render variable was
+`HRFUNC_API_KEY_HRSERV`. That name no longer does anything.)
 
-This is the single trickiest cross-repo coordination point in the system,
-because the key lives in BOTH HRServ's Postgres AND Render's env, and
-they must agree byte-for-byte. The whole Phase 2b rollout debug was
-because Render's value didn't match what was in HRServ (it was the
-Cloudflare Access Client Secret pasted into the wrong slot).
+This is the trickiest cross-repo coordination point in the system. The Phase
+2b rollout lost about 30 minutes to a Render value that didn't match: the
+Cloudflare Access Client Secret had been pasted into the wrong slot.
 
 ## When to rotate
 
@@ -27,48 +26,57 @@ There are two ways to do this. Pick based on traffic volume + risk tolerance:
 Both old and new keys are active for ~minutes. Frontend can use either.
 No upload window where requests fail.
 
-1. **Mint a new key** with a distinct label:
+1. **Note the current label.** On the primary:
    ```bash
-   # On hrserv-1:
    cd /opt/hrserv
-   dc exec hrserv hrserv-mint-key --label flask-frontend-2026-05
-   # Captures plaintext exactly ONCE. Save to password manager immediately
-   # under a label like HRSERV_API_KEY_2026_05.
+   dc exec postgres psql -U hrserv -d hrserv -c \
+       "SELECT id, created_at, revoked_at FROM api_keys ORDER BY created_at DESC;"
    ```
 
-2. **Update Render env var.** On hrfunc-web's Render dashboard →
-   Environment → `HRFUNC_API_KEY_HRSERV` → paste the new plaintext (NOT
-   the old one). Save → wait for auto-redeploy → "Deploy live".
-
-3. **Verify the new key works**, from your Mac:
+2. **Mint a new key** with a new, dated label:
    ```bash
-   # Source smoke.env after updating HRSERV_API_KEY to the new plaintext:
+   dc exec hrserv hrserv-mint-key --label render-frontend-YYYY-MM-DD
+   # Prints the plaintext exactly ONCE. Save it to the password manager
+   # immediately, next to the current HRSERV_API_KEY entry.
+   ```
+
+3. **Test the new key directly**, before the frontend depends on it:
+   ```bash
+   # From the repo root, after setting HRSERV_API_KEY to the new plaintext in smoke.env:
    source ~/.hrserv/smoke.env
-   curl -sSi --resolve api.hrfunc.org:443:172.67.188.154 \
-       -X POST https://api.hrfunc.org/upload_json \
+   curl -sSi -X POST https://api.hrfunc.org/upload_json \
        -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
        -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
        -H "x-api-key: $HRSERV_API_KEY" \
-       -F "jsonFile=@/Users/dennyschaedig/Scripts/HRServ/tests/fixtures/sample_hrf.json"
+       -F "jsonFile=@tests/fixtures/sample_hrf.json"
    ```
-   Expect 200 with `"ok":true`.
+   Expect 200 with `"ok":true`. **This writes to production:** the first run adds
+   the fixture as a row, and later runs return that same row's id.
 
-4. **Confirm a real frontend upload uses the new key** — upload through
-   hrfunc.org and check Render's logs for `shadow_write status_match=true`.
+4. **Update Render.** hrfunc-web → Environment → `HRFUNC_API_KEY` → paste the new
+   plaintext. Save, then wait for "Deploy live".
 
-5. **Revoke the old key** on hrserv-1, ~10 minutes after the new key was
-   confirmed working (in case any in-flight retries use the old key):
+5. **Prove the frontend is using the new key.** Upload through hrfunc.org, then:
    ```bash
    dc exec postgres psql -U hrserv -d hrserv -c \
-       "UPDATE api_keys SET revoked_at = now() WHERE id = 'flask-frontend';"
+       "SELECT id, api_key_id, stored_filename, uploaded_at FROM hrf_submissions ORDER BY id DESC LIMIT 3;"
+   ```
+   Find the row for the file you just uploaded (step 3's fixture row carries the new
+   label too, so don't mistake it for this one). Its `api_key_id` must be the **new** label. A successful upload is
+   not enough: the old key still works, so it proves nothing. If it shows the
+   old label, stop and fix Render. Revoking now would break every upload.
+
+6. **Revoke the old key,** about 10 minutes later:
+   ```bash
+   dc exec postgres psql -U hrserv -d hrserv -c \
+       "UPDATE api_keys SET revoked_at = now() WHERE id = '<old label>';"
    ```
 
-6. **Verify the old key now 401s** with the same curl as Step 3 but with
-   the old plaintext. Should return `401 Invalid API key`.
+7. **Check that the old key now fails,** with the curl from step 3 and the old
+   plaintext. Expect `401 Invalid API key`. Then upload once more through hrfunc.org.
 
-7. **Delete the old plaintext from your password manager** to avoid
-   future paste mistakes. Move the new one to occupy the canonical
-   `HRSERV_API_KEY` slot.
+8. **Delete the old plaintext** from the password manager and move the new one into
+   the `HRSERV_API_KEY` entry.
 
 ### Cutover rotation (avoid — listed for completeness)
 
@@ -79,23 +87,12 @@ current schema. Two reasons it fails:
    `mint_key.py` rejects a re-mint with the same label.
 2. **The FK `hrf_submissions.api_key_id REFERENCES api_keys(id)`** has
    no `ON DELETE` clause. As soon as the first submission lands tagged
-   with `flask-frontend`, you CANNOT DELETE that row — Postgres will
+   with a label, you CANNOT DELETE that row — Postgres will
    refuse the DELETE with a foreign-key violation.
 
 So even if you stop the frontend, mint a new key with the same label
-fails. Use the overlap rotation above. If you absolutely must keep the
-exact label string `flask-frontend` after rotation, the only path is:
-
-1. ALTER TABLE drop the FK, rename `flask-frontend` to
-   `flask-frontend-archived-2026-05`, re-add the FK, mint a fresh
-   `flask-frontend`, update Render. This is risky and not recommended.
-2. OR add an `expires_at` column (per FOLLOWUPS.md "API key rotation
-   needs `expires_at`") and rotate with overlapping validity windows —
-   but that's a schema change that needs its own design + migration.
-
-In practice, **use the overlap rotation** with timestamp-suffixed
-labels (`flask-frontend-2026-05`, `flask-frontend-2026-11`, …). The
-historical label is preserved for audit; only Render's env var changes.
+fails. Use the overlap rotation above. Old labels stay in the table as an audit
+trail; only Render's value changes.
 
 ## Verifying values match byte-for-byte (when in doubt)
 
@@ -104,7 +101,7 @@ inspect what the running worker actually sees:
 
 ```bash
 # In Render Shell on hrfunc-web:
-echo "len=${#HRFUNC_API_KEY_HRSERV} hash=$(printf '%s' "$HRFUNC_API_KEY_HRSERV" | sha256sum | head -c 16)"
+echo "len=${#HRFUNC_API_KEY} hash=$(printf '%s' "$HRFUNC_API_KEY" | sha256sum | head -c 16)"
 ```
 
 ```bash
@@ -128,13 +125,13 @@ Then paste into Render's env-var field.
 | Render Shell shows `len=64` | You pasted CF Access Client Secret (typically 64 hex chars) | Paste the actual API key (43 URL-safe chars from token_urlsafe(32)) |
 | `len=43` matches but hash differs | Different secret (typo, wrong line copied, old value) | Re-paste from password manager via shell |
 | `len=44` instead of 43 | Trailing newline from paste | Use `printf '%s' | pbcopy` to copy without newline |
-| Render Shell var is unset (empty) | Wrong env-var name (e.g., `HRFUNC_HRSERV_API_KEY`) | Fix the name in Render Environment tab — must be `HRFUNC_API_KEY_HRSERV` exactly |
+| Render Shell var is unset (empty) | Wrong env-var name (e.g., `HRFUNC_HRSERV_API_KEY`) | Fix the name in Render Environment tab — must be `HRFUNC_API_KEY` exactly |
 | `hrserv-mint-key` fails with UNIQUE violation | Label already exists | Use a different label (e.g., add a date suffix) |
-| Frontend uploads but HRServ shows nothing in `hrf_submissions` | Either shadow isn't firing or it's 401'ing — check Render logs for `shadow_write` / `shadow_divergence` | Most often: env-var value mismatch (this doc) |
+| Uploads fail with "Invalid API key" after a rotation | Render has the wrong value, or the old key was revoked before Render switched | Fix `HRFUNC_API_KEY`; compare hashes as above |
 
 ## Future improvement
 
-The current design has a single key (`flask-frontend`) and the rotation
+The current design has a single frontend key, and the rotation
 ergonomics rely on changing the label on every rotation. Better long-term:
 support multiple active keys with overlapping validity windows via
 `expires_at` column (not currently in schema). Tracked in `FOLLOWUPS.md`.

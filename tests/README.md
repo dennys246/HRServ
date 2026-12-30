@@ -14,8 +14,13 @@ uv run pytest
 
 **The suite wipes the database it connects to.** The `pool` fixture in
 `conftest.py` truncates `hrf_submissions` and `api_keys` before each test so
-tests don't see each other's writes; nothing is rolled back. Only ever point
-`DATABASE_URL` at the throwaway database above.
+tests don't see each other's writes; nothing is rolled back. As protection,
+`db_guard.py` refuses any database whose name doesn't end in `_test`, so give a
+throwaway database such a name and never name a real one that way.
+
+**One run per database at a time.** Two runs sharing a database truncate each
+other's rows and fail with deadlocks or missing keys. For parallel runs, create a
+second database such as `hrserv_b_test` and apply `migrations/0001_init.sql` to it.
 
 ## CI
 

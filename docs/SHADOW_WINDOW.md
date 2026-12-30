@@ -1,5 +1,11 @@
 # Running and evaluating the shadow validation window
 
+> **HISTORICAL. The window closed on 2026-05-14,** when HRServ became
+> authoritative, and hrfunc-web has since removed the dual-write code. Nothing below
+> describes the running system: `HRFUNC_SHADOW_URL`, `HRFUNC_API_KEY_HRSERV` and the
+> `shadow_*` log lines no longer exist. Kept as a record, and as a starting point if
+> a future backend change needs the same treatment.
+
 Phase 2b is live: every upload through hrfunc.org dual-writes to both the
 legacy `flask.jib-jab.org` backend (still authoritative) AND HRServ. The
 shadow window is the period during which we watch for divergence between

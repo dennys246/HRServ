@@ -6,21 +6,10 @@ system is) and `docs/FAILOVER.md` (when it's broken).
 
 ## Daily / weekly habits
 
-### Watch the shadow window (active 2026-05 onward)
-
-Phase 2b is live: every upload through hrfunc.org dual-writes to both the
-legacy backend and HRServ. The shadow validation window runs until you flip
-`HRFUNC_UPLOAD_URL` on Render. While that's open:
-
-- On hrfunc-web's Render log stream, grep `shadow_write status_match`. You
-  want a steady flow of `status_match=true` and zero `shadow_divergence`
-  WARN entries. Any divergence is a signal to investigate before cutover.
-- See `docs/SHADOW_WINDOW.md` for the structured evaluation procedure.
-
 ### Quick health check
 
 ```bash
-# On hrserv-1:
+# On the primary:
 cd /opt/hrserv
 dc ps                                          # all three containers Up + (healthy)
 curl -fsS http://127.0.0.1:8000/healthz 2>&1   # won't work; no host port
@@ -54,11 +43,21 @@ dc logs --tail 200 cloudflared                 # tunnel health
 
 ## Useful shell aliases
 
-These were added to dennys' `~/.bashrc` on hrserv-1 during Phase 2a:
+Every `dc` in these docs is an alias for the node's own compose files. For a
+**primary**:
 
 ```bash
+# Linux (~/.bashrc), run from /opt/hrserv:
 alias dc='docker compose -f docker/docker-compose.primary.yml'
+
+# macOS (~/.zshrc). The macOS override and the explicit context are both required:
+alias dc='docker --context colima compose -f /opt/hrserv/docker/docker-compose.primary.yml -f /opt/hrserv/docker/docker-compose.macos.yml'
 ```
+
+A replica uses `docker-compose.replica.yml` instead. **Check with `type dc` before
+relying on it:** using the replica file on the primary recreates `hrserv` as a
+replica on a different data volume, so uploads start failing and existing rows
+and keys appear to be gone. They are still in the primary volume.
 
 Recommended additions (not yet committed; consider adding):
 
@@ -101,15 +100,20 @@ is unrecoverable, so a revoked key is effectively dead.
 ### Restart a service after a config change
 
 ```bash
-dc restart hrserv         # picks up env-var changes / image rebuild
-dc restart cloudflared    # rare; if tunnel token rotated
-dc restart postgres       # if pg_hba.conf changed (config file is reloaded on restart)
+dc up -d hrserv           # after a docker/.env change or an image rebuild
+dc up -d cloudflared      # after a tunnel token change
+dc restart postgres       # after a pg_hba.conf change (re-read on restart)
 ```
+
+`dc restart` restarts the existing container with its old environment and image,
+so it does not pick up `.env` changes or a rebuild. `dc up -d` does.
 
 To pull new code from `main`:
 ```bash
 cd /opt/hrserv
+git status --short        # on macOS, note the local role edit in hrserv-up.sh
 git pull --ff-only origin main
+grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS primary: must name docker-compose.primary.yml
 dc build hrserv           # only if hrserv/ Python code changed
 dc up -d                  # compose detects changes and recreates only what's needed
 ```
@@ -140,21 +144,14 @@ Future-Denny note: this assumes the migration is idempotent (uses
 `IF NOT EXISTS`, etc.). When we add a real schema-migration framework
 post-MVP, this section gets revised.
 
-## Monitoring (what to set up — none of this exists yet)
+## Monitoring
 
-The single highest-leverage operational gap as of 2026-05 is **no external
-monitoring**. Concrete recommendations, in priority order:
+See `docs/MONITORING.md`. Two habits it can't replace:
 
-1. **UptimeRobot or BetterStack monitor on `https://api.hrfunc.org/healthz`**
-   with SMS/email to Denny if it returns non-200 for 2+ consecutive checks.
-   ~5 minutes to set up; free tier covers it.
-2. **A weekly "submissions landed" report** — query `hrf_submissions`
-   `WHERE uploaded_at > now() - interval '7 days'` and email yourself the
-   count. If shadow is working, this should match (or exceed if old data
-   is also flowing) what the legacy backend received.
-3. **A monthly "are backups working" check** — once backups are wired up
-   in Phase 2c. Until then, this is "are backups configured yet" which is
-   answered by `docs/BACKUP_RESTORE.md`.
+1. **Weekly: did submissions land?** Count recent rows in `hrf_submissions`
+   (`WHERE uploaded_at > now() - interval '7 days'`).
+2. **Monthly: is there a recent backup, and does it restore?** See
+   `docs/BACKUP_RESTORE.md`.
 
 ## Things that go wrong
 
@@ -197,19 +194,37 @@ Common fixes:
 
 ### Symptom: uploads succeed but `hrf_submissions` doesn't grow
 
-The frontend is talking to the LEGACY backend (which is authoritative
-pre-cutover), but shadow forwards to HRServ aren't landing. Check
-hrfunc-web Render logs for `shadow_write` / `shadow_divergence` lines.
+**Check Cloudflare Access first, because this one loses uploads.** If the
+`hrserv-upload` Access app has no Service Auth policy, or stops accepting the token,
+Cloudflare can answer with a 302 to its login page. hrfunc-web follows the redirect, gets
+the login page's 200, and tells the researcher the upload succeeded. Recover the
+files from the submission notification emails, which carry a full copy (sent only if
+SMTP is configured). Tracked in `docs/FOLLOWUPS.md` §"hrfunc-web reports success after a
+redirect".
 
-If you see `shadow_status=401 shadow_body=Invalid API key`:
-- The HRFUNC_API_KEY_HRSERV value on Render doesn't match what's in
-  `api_keys` on HRServ. See `docs/KEY_ROTATION.md` to verify or rotate.
+Otherwise the frontend is probably talking to a different backend or node than
+the one you are looking at:
 
-If you see no `shadow_write` lines at all but there ARE uploads:
-- Either `HRFUNC_SHADOW_URL` isn't set on Render (check Environment tab)
-- Or `HRFUNC_API_KEY_HRSERV` isn't set (would trigger the
-  `HRFUNC_SHADOW_URL is set but HRFUNC_API_KEY_HRSERV is not` WARN at
-  startup)
+- On Render, `HRFUNC_UPLOAD_URL` must be `https://api.hrfunc.org/upload_json`.
+- `https://api.hrfunc.org/healthz` must be answered by the node you are querying.
+- Re-uploading the same `stored_filename` returns the existing id and adds no row.
+
+### Symptom: "Node is not the write primary" (503) while `/healthz` is green
+
+The node answering `api.hrfunc.org` is running as a replica. If it is supposed to be
+the primary, its role edit was probably lost in a pull or checkout.
+
+```bash
+curl -sS https://api.hrfunc.org/healthz      # node_role says "replica"
+grep '^COMPOSE_ROLE_FILE' /opt/hrserv/deploy/launchd/bin/hrserv-up.sh   # macOS
+type dc                                      # which role file does the alias use?
+```
+
+Only if the README and the owner agree that this machine is the primary: set
+`COMPOSE_ROLE_FILE="docker-compose.primary.yml"` in that script,
+then restart as described under "Cloudflare 502 or 503" below. If another machine
+is the primary, the hostname points at the wrong tunnel. **Never make a second
+node primary to clear this error.**
 
 ### Symptom: tunnel shows "Inactive" in Cloudflare dashboard
 
@@ -233,7 +248,10 @@ Recurred on 2026-05-15 after jib-jab was physically relocated. Symptom:
 `unhealthy`. External requests get Cloudflare 502.
 
 > **macOS/Colima node?** The systemd/journalctl commands below have no
-> meaning there. Analogues: recovery is
+> meaning there. **First check the role**, because the recovery command restarts the
+> stack in whatever role this file names:
+> `grep '^COMPOSE_ROLE_FILE' /opt/hrserv/deploy/launchd/bin/hrserv-up.sh`. On the primary
+> it must say `docker-compose.primary.yml`. Then: recovery is
 > `sudo launchctl kickstart -k system/com.hrfunc.hrserv` (the
 > `systemctl restart hrserv` equivalent), escalation is
 > `sudo launchctl kickstart -k system/com.hrfunc.colima`, and the boot
@@ -248,8 +266,7 @@ and the container goes unhealthy. `dc restart hrserv` doesn't fix it
 because (a) restart doesn't re-trigger depends_on gating and (b) the
 broken pool state may persist across the restart.
 
-**Permanent fix shipped on `fix/reboot-resilience` branch (commit-ref
-when this lands):**
+**Permanent fix** (merged May 2026):
 1. `hrserv/main.py` lifespan uses `create_pool_with_retry` (10 attempts
    with 1→30s backoff, ~2 minutes total).
 2. `hrserv/db.py` `create_pool` sets `command_timeout=30s` and
@@ -264,7 +281,7 @@ when this lands):**
    `dc up -d` after `network-online.target`, so every boot is equivalent
    to the working manual recovery.
 
-**Retroactive install on hrserv-1** (after this PR merges) — three layers,
+**Installing it on a Linux node** — three layers,
 ALL needed. Skip any one and the same outage recurs:
 
 ```bash
@@ -312,15 +329,14 @@ dc ps
 
 ### Symptom: a researcher reports "Upload failed: Invalid API key"
 
-That message comes from the legacy backend (currently authoritative), not
-HRServ. Check the legacy backend's API key on Render
-(`HRFUNC_API_KEY`, NOT `HRFUNC_API_KEY_HRSERV`). After cutover, the same
-message from HRServ would mean the frontend's HRServ key is wrong (see
-KEY_ROTATION).
+HRServ rejected the frontend's key. Either `HRFUNC_API_KEY` on Render doesn't match
+an active row in `api_keys`, or that row was revoked, or this node has a different
+database from the one the key was minted in (keys don't carry over to a fresh
+primary). Compare the two with `docs/KEY_ROTATION.md` §"Verifying values match".
 
-### Symptom: replication lag growing on the future hrserv-2
+### Symptom: replication lag growing
 
-(Won't apply until Phase 2c.) Check `pg_stat_replication` on the primary
+(Applies once a replica is streaming.) Check `pg_stat_replication` on the primary
 — if `state` is not `streaming`, the replica disconnected. If `state` is
 `streaming` but LSN columns are diverging, the replica is slower than the
 primary's write rate. Usually means CPU or I/O on the replica is
@@ -332,25 +348,33 @@ For these, follow the dedicated runbook:
 
 - HRServ stack is wedged and a restart doesn't fix it → start with
   `dc down && dc up -d` (preserves named volumes).
-- jib-jab is unreachable / dead → `docs/FAILOVER.md` (caveat: requires
-  hrserv-2 to exist, which it doesn't yet).
+- The primary is unreachable / dead → `docs/FAILOVER.md`. Read its status
+  banner: with no replica, recovery means standing up a fresh primary.
 - Need to restore from backup → `docs/BACKUP_RESTORE.md` (caveat: no
   backups wired yet).
-- Production data inconsistency between primary and shadow during the
-  shadow window → `docs/SHADOW_WINDOW.md` §"Divergence triage".
 
 ## Render-side ops
 
-The hrfunc-web service runs on Render. For shadow-mode operations you'll
-spend more time in Render's dashboard than on jib-jab:
+The hrfunc-web service runs on Render:
 
-- **Logs** → search `shadow_write` or `shadow_divergence`
-- **Environment** → six HRFUNC_* vars + SECRET_KEY + SMTP_*. The two most
-  commonly-changed: `HRFUNC_SHADOW_URL` and `HRFUNC_API_KEY_HRSERV`.
+- **Logs** → `upload forwarded OK` for each success; `backend rejected upload` (with
+  status and body) or `upload forward failed` for failures.
+- **Environment** → `HRFUNC_UPLOAD_URL`, `HRFUNC_API_KEY`, `HRFUNC_ACCESS_CLIENT_ID`,
+  `HRFUNC_ACCESS_CLIENT_SECRET`, plus `SECRET_KEY` and `SMTP_*`.
+
+  What a rejected status means:
+
+  | Status | Likely cause |
+  |---|---|
+  | 401 `Invalid API key` | `HRFUNC_API_KEY` doesn't match an active key (`docs/KEY_ROTATION.md`) |
+  | 401 or 403, other text | Cloudflare Access refused the service token; check `HRFUNC_ACCESS_*` |
+  | 400 | The JSON was rejected; the body says why |
+  | 413 | Over 5 MB once the envelope is added |
+  | 503 `Node is not the write primary` | The node is running as a replica (see that symptom above) |
+  | 302 | **Never logged as a rejection.** It shows up as a success; see "uploads succeed but" above |
 - **Events** → most recent deploy commit hash and status
-- **Shell** (paid plans only) → `printf '%s' "$HRFUNC_API_KEY_HRSERV" |
-  sha256sum | head -c 16` to verify env var bytes match what your local
-  shell sees
+- **Shell** (paid plans only) → check that a variable's bytes match, as in
+  `docs/KEY_ROTATION.md`
 - **Manual Deploy → Deploy latest commit** when env-var changes don't
   auto-trigger a redeploy
 
@@ -358,28 +382,27 @@ spend more time in Render's dashboard than on jib-jab:
 
 - **Don't `dc down -v`** — the `-v` flag wipes the named Postgres volume.
   Everything is gone. Use `dc down` (without `-v`) for restarts.
-- **Don't delete the `flask-frontend` api_keys row** without coordinating
-  a rotation with hrfunc-web's `HRFUNC_API_KEY_HRSERV` env var. See
-  `docs/KEY_ROTATION.md`.
+- **Don't revoke the frontend's `api_keys` row** without rotating
+  `HRFUNC_API_KEY` on Render first. See `docs/KEY_ROTATION.md`.
 - **Don't directly edit `pg_hba.conf` for replication peer changes** —
   use `scripts/configure_pg_hba.sh <new-ip>` which handles
-  re-substitution + commits cleanly.
+  re-substitution. Never commit the result: this repo is public.
 - **Don't change passwords in `docker/.env` after Postgres first boot**
   without also running `ALTER ROLE` inside psql. Postgres bakes the
   passwords into role definitions during initdb.
-- **Don't push the `flask-frontend` plaintext (or any secret) into any
-  git repo.** Use the password manager + Render env vars + jib-jab
+- **Don't push an API key's plaintext (or any secret) into any
+  git repo.** Use the password manager + Render env vars + the node's
   `docker/.env` (which is gitignored).
 
 ## Where things live
 
 | Thing | Path / location |
 |---|---|
-| HRServ install on hrserv-1 | `/opt/hrserv` |
+| HRServ install, every node | `/opt/hrserv` |
 | Postgres data | named volume `hrserv_pg_data_primary` |
 | `.env` (gitignored) | `/opt/hrserv/docker/.env` |
-| Backup safety dump from legacy | `/var/backups/legacy-hrfuncdb/` |
-| Production backups (Phase 2c) | TBD: local `/var/backups/hrserv/` + peer node + B2 |
+| Safety dump of the unused legacy DB (hrserv-1) | `/var/backups/legacy-hrfuncdb/` |
+| Production backups | Not wired; see `docs/BACKUP_RESTORE.md` |
 | Cloudflare tunnel UUID | `4af4fd9c-0510-447d-b1a1-ec9704969988` (hrserv-1) |
 | Cloudflare team URL | `maxim-mini.cloudflareaccess.com` |
 | Tailscale IP for hrserv-1 | `100.91.182.4` |

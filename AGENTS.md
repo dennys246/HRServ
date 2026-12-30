@@ -16,7 +16,8 @@ This is the only place for rules. `CLAUDE.md` just imports this file, for Claude
 HRServ is live and holds researchers' submissions.
 
 - **Run pytest only against the throwaway test database.** The `pool` fixture truncates the submissions and API key
-  tables of whatever `DATABASE_URL` names, and nothing stops it from being production. Check the variable first.
+  tables. `tests/db_guard.py` refuses any database whose name doesn't end in `_test`: never weaken or work around it, and
+  never give a real database such a name.
 - **Ask the owner before anything that touches production,** including: SSH to a node, anything in `/opt/hrserv`, the `dc`
   alias or any `docker` command against the production stack, `launchctl` or `systemctl`, `deploy/launchd/install.sh`,
   minting or revoking keys, Render variables, Cloudflare settings, and any POST to `api.hrfunc.org`. A smoke-test
@@ -118,10 +119,8 @@ Check the host and network before suspecting recent PRs. Follow the triage order
 [docs/OPERATIONS.md](docs/OPERATIONS.md). For SSH or network trouble on jib-jab, use
 [docs/NETWORK_TROUBLESHOOTING.md](docs/NETWORK_TROUBLESHOOTING.md).
 
-Several runbooks still describe the period before the 2026-05-14 cutover. Where a doc disagrees with the README about
-status, trust the README. In particular, KEY_ROTATION, BACKUP_RESTORE
-and OPERATIONS name `HRFUNC_API_KEY_HRSERV`, but the frontend reads `HRFUNC_API_KEY`; and an "Invalid API key" error now
-comes from HRServ, not the legacy backend.
+Where a doc disagrees with the README about status, trust the README. BOOTSTRAP, SHADOW_WINDOW and
+PHASE_2A_HRSERV1_SETUP are history; don't follow them as current procedure.
 
 ## Out of scope for the MVP
 

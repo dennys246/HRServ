@@ -133,8 +133,7 @@ tail -40 /opt/hrserv/logs/launchd-colima.log /opt/hrserv/logs/launchd-hrserv.log
 # want in colima log:  "tailnet IP 100.x.y.z assigned; starting colima"
 # want in hrserv log:  "compose up -d" then a healthy `compose ps` table
 
-docker --context colima compose -f /opt/hrserv/docker/docker-compose.replica.yml \
-                                 -f /opt/hrserv/docker/docker-compose.macos.yml ps
+dc ps
 # want: postgres healthy, hrserv + cloudflared up
 
 docker context show
@@ -147,7 +146,9 @@ Run the drill at least twice in a row — the 2026-05-16 class of bug
 ## Troubleshooting
 
 - **Re-run the stack bringup NOW** (disruptive, kills in-flight requests —
-  the `systemctl restart hrserv` analogue):
+  the `systemctl restart hrserv` analogue). It starts the role named by
+  `COMPOSE_ROLE_FILE` in `bin/hrserv-up.sh`, so check that first: the committed
+  default is the replica file, and on the primary that refuses every upload.
   `sudo launchctl kickstart -k system/com.hrfunc.hrserv`
 - **colima daemon flapping**: `tail -f /opt/hrserv/logs/launchd-colima.log`.
   A repeating "waiting for tailnet IP" → exit 1 → 30s retry loop means

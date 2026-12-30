@@ -4,13 +4,12 @@ Tests run against a real Postgres reached via `DATABASE_URL`. Tables are
 truncated between tests rather than relying on transaction-level rollback —
 asyncpg pools acquire fresh connections for each request, so transaction-per-test
 would need a custom pool wrapper. TRUNCATE is simpler and fast enough at this
-scale.
+scale. `db_guard.py` refuses any database not named `*_test`.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -23,25 +22,14 @@ from hrserv.auth import generate_secret, hash_secret
 from hrserv.config import NodeRole, Settings
 from hrserv.db import close_pool, create_pool, insert_api_key
 from hrserv.main import create_app
+from tests.db_guard import require_database_url, truncate_app_tables
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
-def _require_database_url() -> str:
-    dsn = os.environ.get("DATABASE_URL")
-    if not dsn:
-        pytest.skip(
-            "DATABASE_URL not set. Run "
-            "`docker compose -f docker/docker-compose.test.yml up -d` "
-            "and export DATABASE_URL.",
-            allow_module_level=False,
-        )
-    return dsn
-
-
 @pytest.fixture(scope="session")
 def database_url() -> str:
-    return _require_database_url()
+    return require_database_url()
 
 
 @pytest.fixture(scope="session")
@@ -81,10 +69,7 @@ async def pool(database_url: str) -> AsyncIterator[asyncpg.Pool]:
     pool = await create_pool(database_url, min_size=1, max_size=2)
     try:
         async with pool.acquire() as conn:
-            await conn.execute(
-                "TRUNCATE TABLE hrf_submissions RESTART IDENTITY CASCADE;"
-                "TRUNCATE TABLE api_keys RESTART IDENTITY CASCADE;"
-            )
+            await truncate_app_tables(conn)
         yield pool
     finally:
         await close_pool(pool)
