@@ -238,8 +238,7 @@ disk without the right role.
 7. The boot path is only proven by a reboot: run the drill in §Verify when convenient, and
    check `launchctl print system/com.hrfunc.hrserv | grep 'last exit code'` says 0.
 
-Then delete the entry "The production Mac still carries its role as a local edit" from
-`docs/FOLLOWUPS.md`. Keep this section for any other Mac set up the old way.
+Until that drill passes, keep an entry for it in `docs/FOLLOWUPS.md`.
 
 ## Troubleshooting
 
