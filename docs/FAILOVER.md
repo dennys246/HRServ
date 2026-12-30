@@ -112,6 +112,11 @@ cd /opt/hrserv
 Compare the "Newest submission" it prints with the last upload you know of, such as the
 newest notification email, before you confirm.
 
+Also check that `docker/.env` on this node has the right `CF_ACCESS_TEAM_DOMAIN` and
+`CF_ACCESS_AUD` (`docs/OPERATIONS.md` §"Cloudflare Access token check" says where to find
+them). A replica never checks an upload's Access token, so a wrong value shows only after
+promotion.
+
 The script refuses to run if the old primary is still sending to this node, or if this node
 isn't a replica. Otherwise it promotes Postgres, writes `NODE_ROLE=primary` to `docker/.env`,
 recreates `hrserv` and waits until `/healthz` reports `primary`. If it fails partway, fix the
@@ -138,6 +143,10 @@ Upload a small test file through the form on hrfunc.org, then check that it arri
 dc exec -T postgres psql -U postgres -d hrserv -c \
     "SELECT id, stored_filename, uploaded_at FROM hrf_submissions ORDER BY id DESC LIMIT 3;"
 ```
+
+If the form answers "Cloudflare Access token is not valid" or "Cannot verify Cloudflare
+Access right now", the two `CF_ACCESS_*` values on this node are wrong or it can't reach
+Cloudflare: see `docs/OPERATIONS.md` §"Cloudflare Access token check".
 
 Existing API keys came across with the data, so Render needs no change. The new row's id may
 skip ahead by up to 32. That is normal after a promotion.

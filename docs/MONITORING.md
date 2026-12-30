@@ -54,6 +54,11 @@ returns.
 prove the tunnel route works, because Access answers first, so after any change to the
 tunnel also send a test upload through hrfunc.org.
 
+`/healthz` also says nothing about HRServ's own Access token check: with a wrong
+`CF_ACCESS_AUD`, or no way to fetch Cloudflare's keys, it stays green while uploads are
+refused. `docs/OPERATIONS.md` §"Cloudflare Access token check" has the two checks to make
+after changing those values.
+
 ## Backup heartbeat
 
 The nightly backup requests `BACKUP_PING_URL` only after every copy is verified. Use a

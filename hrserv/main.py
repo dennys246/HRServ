@@ -92,6 +92,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         app.state.pool = pool
         app.state.settings = settings
+        verifier: AccessVerifier | None = app.state.access_verifier
+        if verifier is not None:
+            # Not awaited: a network that is not up yet at boot must not hold up startup.
+            verifier.refresh_in_background()
         logger.info(
             "HRServ %s started; node_role=%s db_pool=%d-%d",
             __version__,
@@ -102,6 +106,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if verifier is not None:
+                await verifier.aclose()
             await close_pool(pool)
             logger.info("HRServ stopped")
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.server
 import json
 import threading
 import time
+import urllib.error
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -146,7 +148,9 @@ async def test_rotated_key_is_picked_up_and_a_retired_one_dropped(
 
     retired = cloudflare.keys.pop("key-1")
     clock.now += access.MAX_KEY_AGE_SECONDS
-    await verifier.verify(cloudflare.token(kid="key-2"))
+    await verifier.verify(cloudflare.token(kid="key-2"))  # starts a refresh, does not wait for it
+    assert verifier._background is not None
+    await verifier._background
     with pytest.raises(AccessTokenInvalidError):
         await verifier.verify(cloudflare.token(kid="key-1", signing_key=retired))
 
@@ -159,10 +163,10 @@ async def test_no_keys_and_cloudflare_unreachable_is_unavailable_not_invalid(
         await verifier.verify(cloudflare.token())
     with pytest.raises(AccessKeysUnavailableError):
         await verifier.verify(cloudflare.token())
-    assert cloudflare.fetches == 1, "a failed fetch is not retried within the minute either"
+    assert cloudflare.fetches == 1, "a failed fetch is not retried at once either"
 
     cloudflare.down = False
-    clock.now += access.MIN_REFRESH_SECONDS
+    clock.now += access.RETRY_AFTER_FAILURE_SECONDS
     await verifier.verify(cloudflare.token())
 
 
@@ -172,6 +176,152 @@ async def test_keys_already_held_keep_working_while_cloudflare_is_unreachable(
     await verifier.verify(cloudflare.token())
     cloudflare.down = True
     clock.now += access.MAX_KEY_AGE_SECONDS
+    await verifier.verify(cloudflare.token())
+    assert verifier._background is not None
+    await verifier._background
+    assert cloudflare.fetches == 2
+    await verifier.verify(cloudflare.token())
+
+
+async def test_new_key_while_cloudflare_is_unreachable_is_unavailable_not_invalid(
+    verifier: AccessVerifier, cloudflare: FakeAccess, clock: _Clock
+) -> None:
+    """A token we cannot check is the server's problem to report, not the caller's."""
+    await verifier.verify(cloudflare.token())
+    cloudflare.add_key("key-2")
+    cloudflare.down = True
+    clock.now += access.MIN_REFRESH_SECONDS
+    with pytest.raises(AccessKeysUnavailableError):
+        await verifier.verify(cloudflare.token(kid="key-2"))
+    with pytest.raises(AccessKeysUnavailableError):
+        await verifier.verify(cloudflare.token(kid="key-2"))
+    assert cloudflare.fetches == 2, "one failed fetch, then nothing until the retry wait is over"
+
+    cloudflare.down = False
+    clock.now += access.RETRY_AFTER_FAILURE_SECONDS
+    await verifier.verify(cloudflare.token(kid="key-2"))
+
+
+async def test_upload_with_a_held_key_does_not_wait_for_a_slow_refresh(
+    cloudflare: FakeAccess, clock: _Clock
+) -> None:
+    hang = asyncio.Event()
+    slow = False
+
+    async def jwks() -> dict[str, Any]:
+        if slow:
+            await hang.wait()
+        return await cloudflare.jwks()
+
+    verifier = AccessVerifier(TEAM_DOMAIN, AUDIENCE, fetch_jwks=jwks, clock=clock)
+    await verifier.verify(cloudflare.token())
+    slow = True
+    clock.now += access.MAX_KEY_AGE_SECONDS
+    async with asyncio.timeout(1):
+        for _ in range(5):
+            await verifier.verify(cloudflare.token())
+    assert verifier._background is not None and not verifier._background.done()
+    await verifier.aclose()
+    assert verifier._background.cancelled()
+
+
+async def test_a_fetch_that_never_finishes_is_given_up_on(
+    cloudflare: FakeAccess, clock: _Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def never() -> dict[str, Any]:
+        await asyncio.Event().wait()
+        return {}
+
+    monkeypatch.setattr(access, "FETCH_TIMEOUT_SECONDS", 0.05)
+    verifier = AccessVerifier(TEAM_DOMAIN, AUDIENCE, fetch_jwks=never, clock=clock)
+    async with asyncio.timeout(2):
+        with pytest.raises(AccessKeysUnavailableError):
+            await verifier.verify(cloudflare.token())
+
+
+async def test_a_cancelled_fetch_is_retried_soon(cloudflare: FakeAccess, clock: _Clock) -> None:
+    started = asyncio.Event()
+    stuck = True
+
+    async def jwks() -> dict[str, Any]:
+        if stuck:
+            started.set()
+            await asyncio.Event().wait()
+        return await cloudflare.jwks()
+
+    verifier = AccessVerifier(TEAM_DOMAIN, AUDIENCE, fetch_jwks=jwks, clock=clock)
+    verifier.refresh_in_background()
+    await started.wait()
+    await verifier.aclose()
+
+    stuck = False
+    clock.now += access.RETRY_AFTER_FAILURE_SECONDS
+    await verifier.verify(cloudflare.token())
+
+
+async def test_many_uploads_at_a_cold_start_fetch_the_keys_once(
+    verifier: AccessVerifier, cloudflare: FakeAccess
+) -> None:
+    await asyncio.gather(*(verifier.verify(cloudflare.token()) for _ in range(20)))
+    assert cloudflare.fetches == 1
+
+
+async def test_startup_fetch_holds_keys_before_the_first_upload(
+    verifier: AccessVerifier, cloudflare: FakeAccess
+) -> None:
+    verifier.refresh_in_background()
+    verifier.refresh_in_background()  # a second call while one runs changes nothing
+    assert verifier._background is not None
+    await verifier._background
+    assert cloudflare.fetches == 1
+    await verifier.verify(cloudflare.token())
+    assert cloudflare.fetches == 1
+
+
+async def test_startup_fetch_that_fails_is_logged_and_does_not_raise(
+    verifier: AccessVerifier, cloudflare: FakeAccess, caplog: pytest.LogCaptureFixture
+) -> None:
+    cloudflare.down = True
+    verifier.refresh_in_background()
+    assert verifier._background is not None
+    await verifier._background
+    assert "Could not fetch Cloudflare Access keys" in caplog.text
+    await verifier.aclose()
+
+
+async def test_audience_may_be_a_single_string_or_one_of_several(
+    verifier: AccessVerifier, cloudflare: FakeAccess
+) -> None:
+    await verifier.verify(cloudflare.token(aud=AUDIENCE))
+    await verifier.verify(cloudflare.token(aud=["another-application", AUDIENCE]))
+
+
+async def test_token_issued_in_the_future_is_refused(
+    verifier: AccessVerifier, cloudflare: FakeAccess
+) -> None:
+    now = int(time.time())
+    with pytest.raises(AccessTokenInvalidError):
+        await verifier.verify(cloudflare.token(iat=now + 3600, exp=now + 7200))
+
+
+async def test_clock_difference_allowance_has_an_edge(
+    verifier: AccessVerifier, cloudflare: FakeAccess
+) -> None:
+    now = int(time.time())
+    await verifier.verify(cloudflare.token(exp=now - access.LEEWAY_SECONDS + 30))
+    with pytest.raises(AccessTokenInvalidError):
+        await verifier.verify(cloudflare.token(exp=now - access.LEEWAY_SECONDS - 30))
+
+
+async def test_good_key_is_used_from_a_document_that_also_holds_junk(
+    cloudflare: FakeAccess, clock: _Clock
+) -> None:
+    async def mixed() -> dict[str, Any]:
+        document = await cloudflare.jwks()
+        document["keys"] = [{"kty": "EC", "kid": "ec"}, "nonsense", *document["keys"]]
+        return document
+
+    verifier = AccessVerifier(TEAM_DOMAIN, AUDIENCE, fetch_jwks=mixed, clock=clock)
     await verifier.verify(cloudflare.token())
 
 
@@ -246,3 +396,29 @@ def test_download_refuses_a_document_that_is_not_a_small_json_object(
 ) -> None:
     with pytest.raises(ValueError):
         access._download_json(served(body))
+
+
+class _Redirect(http.server.BaseHTTPRequestHandler):
+    target = ""
+
+    def do_GET(self) -> None:
+        self.send_response(302)
+        self.send_header("Location", self.target)
+        self.end_headers()
+
+    def log_message(self, *_args: Any) -> None:
+        pass
+
+
+def test_download_does_not_follow_a_redirect(
+    served: Callable[[bytes], str], cloudflare: FakeAccess
+) -> None:
+    _Redirect.target = served(b'{"keys": []}')
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Redirect)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(urllib.error.HTTPError):
+            access._download_json(f"http://127.0.0.1:{server.server_address[1]}/certs")
+    finally:
+        server.shutdown()
+        server.server_close()

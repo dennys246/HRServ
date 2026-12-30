@@ -205,6 +205,15 @@ def test_both_role_files_feed_initdb_all_role_passwords() -> None:
         assert "../migrations:/migrations:ro" in text, f"{role_file} lacks the migrations mount"
 
 
+def test_both_role_files_pass_the_access_values_to_the_app() -> None:
+    """The app refuses to start without them. A replica file that dropped one
+    would only be noticed when that node is rebuilt, possibly during a failover."""
+    for role_file in ("docker-compose.primary.yml", "docker-compose.replica.yml"):
+        text = (REPO_ROOT / "docker" / role_file).read_text()
+        for var in ("CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD"):
+            assert f"{var}: ${{{var}:-}}" in text, f"{role_file} does not pass {var}"
+
+
 def test_macos_override_replaces_tailnet_port_bind() -> None:
     text = MACOS_OVERRIDE.read_text()
     # `!override` is load-bearing: without it compose MERGES the ports lists

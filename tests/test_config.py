@@ -185,7 +185,11 @@ def test_app_builds_the_access_check_only_when_it_is_required() -> None:
     on = create_app(
         _settings(cf_access_team_domain="my-team.cloudflareaccess.com", cf_access_aud="abc123")
     )
-    assert isinstance(on.state.access_verifier, AccessVerifier)
+    verifier = on.state.access_verifier
+    assert isinstance(verifier, AccessVerifier)
+    assert verifier._issuer == "https://my-team.cloudflareaccess.com"
+    assert verifier._certs_url == "https://my-team.cloudflareaccess.com/cdn-cgi/access/certs"
+    assert verifier._audience == "abc123"
     assert create_app(_settings(require_cf_access_headers=False)).state.access_verifier is None
 
 

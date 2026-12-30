@@ -329,12 +329,13 @@ REPLICA_TAILSCALE_IP=<this node's own IP — unused on replica but kept for symm
 
 TUNNEL_TOKEN=<new tunnel token from Step 8 below>
 
-CF_ACCESS_TEAM_DOMAIN=<same as the primary's, e.g. your-team.cloudflareaccess.com>
-CF_ACCESS_AUD=<same as the primary's: the upload Access application's AUD tag>
+CF_ACCESS_TEAM_DOMAIN=<the Zero Trust team domain, e.g. your-team.cloudflareaccess.com>
+CF_ACCESS_AUD=<the upload Access application's AUD tag>
 ```
 
-The last two are the same on every node. `hrserv` will not start without them: see
-`docs/OPERATIONS.md` §"Cloudflare Access token check".
+The last two are the same on every node, and come from the Cloudflare dashboard, so they
+can be found even when the primary is gone. `hrserv` will not start without them: see
+`docs/OPERATIONS.md` §"Cloudflare Access token check", which also says how to check them.
 
 If this node will serve `/healthz` to a frontend on a hostname other than
 `hrfunc.org` / `www.hrfunc.org` (e.g. a staging frontend), also set:

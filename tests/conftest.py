@@ -18,7 +18,6 @@ import asyncpg
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from hrserv.access import AccessVerifier
 from hrserv.auth import fingerprint_secret, generate_secret
 from hrserv.config import NodeRole, Settings
 from hrserv.db import close_pool, create_pool, insert_api_key
@@ -120,10 +119,8 @@ async def _make_client(
     app.state.pool = pool
     app.state.settings = settings
     if cloudflare is not None:
-        # Same team and application as the settings; only the key source is replaced.
-        app.state.access_verifier = AccessVerifier(
-            TEAM_DOMAIN, AUDIENCE, fetch_jwks=cloudflare.jwks
-        )
+        # The app's own verifier, built from the settings, with only the download replaced.
+        app.state.access_verifier._fetch_jwks = cloudflare.jwks
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
