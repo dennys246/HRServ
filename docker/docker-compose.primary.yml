@@ -1,4 +1,5 @@
-# docker-compose for whichever node is currently the PRIMARY (initially hrserv-1).
+# docker-compose for a node that was SET UP as a primary. A promoted replica does not switch
+# to this file: it has its own data volume (docs/FAILOVER.md, "The one rule").
 # Owns writes; serves api.hrfunc.org via Cloudflare Tunnel.
 #
 # Required env (set in `.env` next to this file or in the shell that invokes compose):
@@ -11,9 +12,8 @@
 # Postgres is bound to the Tailscale interface ONLY (TAILSCALE_IP). It is never
 # reachable from the public internet; replication and admin traffic ride the tailnet.
 
-# Compose project name is intentionally role-agnostic — after a failover, the
-# same host runs the OTHER compose file, and consistent project naming keeps
-# `docker compose ps` readable across the swap.
+# Compose project name is intentionally role-agnostic: a node's role can change, and
+# scripts/backup.sh finds Postgres by this name on any node.
 name: hrserv
 
 volumes:

@@ -1,4 +1,4 @@
-# docker-compose for whichever node is currently the REPLICA (initially hrserv-2).
+# docker-compose for a node that was SET UP as a replica. It keeps this file after a promotion.
 # Streaming standby of the primary's Postgres over Tailscale. Serves /healthz;
 # refuses /upload_json with 503 (HRServ enforces this via NODE_ROLE).
 # Cloudflared is configured but the DNS record for api.hrfunc.org is NOT pointed
@@ -12,11 +12,10 @@
 #   TUNNEL_TOKEN            — cloudflared tunnel token for this node
 #
 # Bootstrap data dir with `pg_basebackup` from the primary before bringing this up
-# — see docs/FAILOVER.md (replica setup section).
+# — see docs/NEW_NODE_SETUP.md Step 6.
 
-# Compose project name is intentionally role-agnostic — after a failover, the
-# same host runs the OTHER compose file, and consistent project naming keeps
-# `docker compose ps` readable across the swap.
+# Compose project name is intentionally role-agnostic: a node's role can change, and
+# scripts/backup.sh finds Postgres by this name on any node.
 name: hrserv
 
 volumes:
@@ -79,7 +78,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://hrserv:${HRSERV_DB_PASSWORD}@postgres:5432/hrserv
-      NODE_ROLE: replica
+      # promote_replica.sh sets NODE_ROLE=primary in docker/.env. After that this node is
+      # the primary and KEEPS using this file: the primary file has another data volume.
+      NODE_ROLE: ${NODE_ROLE:-replica}
       MAX_UPLOAD_BYTES: "5242880"
       REQUIRE_CF_ACCESS_HEADERS: "true"
       LOG_LEVEL: INFO

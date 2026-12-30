@@ -53,6 +53,7 @@ SAFETY_RULES = [
     "Never run `down -v` on a production stack",
     "Check `COMPOSE_ROLE_FILE` before and after any git operation",
     "Don't run `scripts/promote_replica.sh --confirm`",
+    "Never switch a node to the other role's compose file",
     "This repository is public",
     "Never run `docker context use`",
     "Never start, stop or delete a Colima profile",

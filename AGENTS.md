@@ -24,11 +24,14 @@ HRServ is live and holds researchers' submissions.
   upload writes a real row.
 - **Never run `down -v` on a production stack.** It deletes the database. It is fine for the test stack.
 - **Check `COMPOSE_ROLE_FILE` before and after any git operation on the production Mac** (pull, checkout, stash, reset). In
-  `deploy/launchd/bin/hrserv-up.sh` the committed default is the replica file; the primary role is a local edit. On the
-  primary it must read `docker-compose.primary.yml`; if not, stop and tell the owner. If the edit is lost, the next boot
+  `deploy/launchd/bin/hrserv-up.sh` the committed default is the replica file; the primary role is a local edit. While
+  that Mac is a node set up as a primary, it must read `docker-compose.primary.yml`; if not, stop and tell the owner. If the edit is lost, the next boot
   refuses every upload while `/healthz` stays green.
-- **Don't run `scripts/promote_replica.sh --confirm`.** It cannot promote yet; see the known issues in
-  [docs/FAILOVER.md](docs/FAILOVER.md).
+- **Don't run `scripts/promote_replica.sh --confirm`.** It makes a node accept uploads and can't be undone.
+  Only the owner runs it, during a real failover ([docs/FAILOVER.md](docs/FAILOVER.md)).
+- **Never switch a node to the other role's compose file,** except while re-seeding it as a replica. Each file has its own
+  data volume, so the node would come up healthy on an old or empty database. A promoted replica stays on
+  `docker-compose.replica.yml`.
 - **This repository is public.** Never commit secrets, `.env` files, real submissions, submitter emails, IP addresses, a
   `pg_hba.conf` with real addresses in it, or anything from the private notes (last section).
 
