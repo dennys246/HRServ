@@ -150,7 +150,7 @@ See `docs/MONITORING.md`. Two habits it can't replace:
 
 1. **Weekly: did submissions land?** Count recent rows in `hrf_submissions`
    (`WHERE uploaded_at > now() - interval '7 days'`).
-2. **Monthly: is there a recent backup, and does it restore?** See
+2. **Monthly: is last night's backup on both peers?** Every quarter, also restore one. See
    `docs/BACKUP_RESTORE.md`.
 
 ## Things that go wrong

@@ -12,12 +12,13 @@ The MVP is a **receiver only** — no read/query/distribution endpoints yet. The
 schema and the streaming-replica setup are ready for those to land once the
 GitHub-hosted HRF database needs to come online.
 
-**Current status (2026-07-15):** HRServ is authoritative (cutover from the
+**Current status (2026-12-30):** HRServ is authoritative (cutover from the
 legacy backend happened 2026-05-14). Production runs on **big-mac-mini**
 (Mac Mini, macOS + Colima) behind `api.hrfunc.org` — a fresh-primary standup
 performed while jib-jab was down, with the empty-dataset trade-off accepted
-deliberately. jib-jab (Linux) is pending revival and re-seed as the
-streaming replica, which will restore two-node redundancy. External
+deliberately. jib-jab (Linux) is up and receives backups, but there is
+**no replica yet**: it still runs an old, separate primary with no production
+traffic, to be re-seeded as the streaming replica. External
 monitoring (UptimeRobot → Pushover) watches `/healthz` per-node and in
 production. Encrypted backups run nightly to two other machines, one of them
 off-site, since 2026-12-30 ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
@@ -29,7 +30,7 @@ off-site, since 2026-12-30 ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
 | Public endpoint | `POST https://api.hrfunc.org/upload_json` |
 | Health | `GET https://api.hrfunc.org/healthz` |
 | Auth | Cloudflare Access service token + app `x-api-key` (argon2-hashed) |
-| Topology | primary = `big-mac-mini` (macOS/Colima); `jib-jab` (Linux) re-seeding as replica |
+| Topology | primary = `big-mac-mini` (macOS/Colima); no replica yet (`jib-jab`, Linux, is planned) |
 | Original plan | [BOOTSTRAP.md](BOOTSTRAP.md) |
 | System overview | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Day-to-day ops | [docs/OPERATIONS.md](docs/OPERATIONS.md) |

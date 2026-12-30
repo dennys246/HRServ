@@ -44,8 +44,8 @@ elsewhere, and list both public keys in `AGE_RECIPIENTS`: either one can then re
 
 ### 2. On each peer (Linux)
 
-Dumps arrive in `incoming`. The peer then moves them to `nightly`, where the primary's key
-can't reach them. Create both, and copy in the script that does the moving:
+Dumps arrive in `incoming`. The peer then moves them to `nightly`, where that key can't
+reach them. Create both, and copy in the script that does the moving:
 
 ```bash
 mkdir -p ~/hrserv-backups/incoming ~/hrserv-backups/nightly && chmod -R go= ~/hrserv-backups
@@ -59,22 +59,33 @@ Add one line to `~/.ssh/authorized_keys` (`rrsync` ships with Debian's and Ubunt
 command="/usr/bin/rrsync -wo -no-del /home/<operator>/hrserv-backups/incoming",restrict ssh-ed25519 AAAA... hrserv-backup
 ```
 
-With that line the primary can only add or overwrite files in `incoming`: no reading,
-deleting or shell. Someone who took over the primary could spoil the latest dump or send bad
-ones, but not touch the history. Don't add `-no-overwrite`: it makes the checksum comparison
+With that line the key can only add or overwrite files in `incoming`: no reading, deleting or
+shell. Someone who took over the primary could use it to spoil the latest dump or send bad
+ones, but not to touch the history. Don't add `-no-overwrite`: it makes the checksum comparison
 skip existing files, so a damaged copy would pass.
 
-**If the peer runs Tailscale SSH** (`tailscale debug prefs | grep RunSSH`), the line above
-does nothing on port 22: Tailscale answers there itself, ignores `authorized_keys`, and may
-wait for someone to approve the login in a browser. Have the real sshd listen on a second
-port as well:
+**If the peer runs Tailscale SSH** (`tailscale debug prefs | grep RunSSH` shows `true`), the
+line above does nothing on port 22: Tailscale answers there itself, ignores
+`authorized_keys`, and by default waits for someone to approve the login in a browser. Have
+the real sshd listen on a second port as well. It still accepts keys only.
 
+Debian:
 ```bash
 printf 'Port 22\nPort 2222\n' | sudo tee /etc/ssh/sshd_config.d/hrserv-backup.conf
-sudo sshd -t && sudo systemctl restart ssh        # Debian
-# Ubuntu starts sshd from a socket, so instead of the restart:
-sudo systemctl daemon-reload && sudo systemctl restart ssh.socket
+sudo sshd -t && sudo systemctl restart ssh
 ```
+
+Ubuntu, which starts sshd from a socket:
+```bash
+printf 'Port 22\nPort 2222\n' | sudo tee /etc/ssh/sshd_config.d/hrserv-backup.conf
+sudo install -d -m 755 /run/sshd && sudo sshd -t \
+    && sudo systemctl daemon-reload && sudo systemctl restart ssh.socket
+```
+
+This doesn't close port 22. A primary under the same Tailscale account can still ask for a
+full login there, and gets one if someone approves it. **Never approve a login from the
+primary to a peer that you didn't start.** See `docs/FOLLOWUPS.md` §"Tailscale SSH can let the
+primary into its backup peers".
 
 In the operator's crontab (`crontab -e`), move the dumps and prune old ones every hour.
 It keeps 365 days, and always the newest 30 whatever their age:
@@ -97,7 +108,8 @@ the Tailscale address, because Homebrew's Tailscale doesn't resolve machine name
 ```
 Host backup-near
     HostName <peer's Tailscale address>
-    Port 2222
+    User <operator>        # the peer's login name
+    Port 2222              # leave out if the peer doesn't run Tailscale SSH
     IdentityFile ~/.ssh/hrserv_backup
     IdentitiesOnly yes
 ```
@@ -168,16 +180,21 @@ docker exec -i pg-restore-drill pg_restore -U postgres -d drill \
 Use the container's `pg_restore`, as above. A newer one from your own machine sends settings
 that Postgres 16 rejects.
 
-Run this against both the drill (`docker exec -it pg-restore-drill psql -U postgres drill`)
-and the primary:
+Run these against both the drill (`docker exec -it pg-restore-drill psql -U postgres drill`)
+and the primary (`dc exec postgres psql -U postgres -d hrserv`):
 
 ```sql
 SELECT count(*), max(id), max(uploaded_at),
        md5(string_agg(md5(content::text), '' ORDER BY id)) FROM hrf_submissions
 WHERE uploaded_at <= '<the drill database''s max(uploaded_at)>';
+
+SELECT count(*), md5(string_agg(md5(t::text), '' ORDER BY id)) FROM api_keys t;
+
+SELECT last_value FROM hrf_submissions_id_seq;
 ```
 
-Every column must match. Then clean up, because the folder holds submitters' emails in
+The first must match exactly. The other two may differ only if a key was minted or revoked, or
+something was uploaded, since the dump. Then clean up, because the folder holds submitters' emails in
 plain text:
 
 ```bash
@@ -195,16 +212,28 @@ First keep whatever is left of the damaged database, if you can still reach it.
    surviving one. **Don't mint a key or change Render:** the restore replaces the key table,
    so it would delete a new key and bring back the one Render already has. Stop the app so
    nothing writes during the restore: `dc stop hrserv`.
-2. Decrypt the newest good dump on the machine that has the private key and copy it over.
+2. Find the newest good dump: look in **both** `nightly/` and `incoming/` on **every** peer,
+   because the latest one stays in `incoming/` for an hour or two. Decrypt it on the machine
+   that has the private key and copy it over.
 3. Restore. This **replaces** both tables, so check that you are on the right node:
    ```bash
    dc exec -T postgres pg_restore -U postgres -d hrserv \
        --clean --if-exists --exit-on-error --single-transaction < latest.dump
    ```
-4. Apply every migration newer than the dump, in order: the restore put the tables back as they
-   were that night. `dc exec -T postgres psql -U hrserv -d hrserv -v ON_ERROR_STOP=1 < migrations/<file>.sql`
+   If it stops with "other objects depend on it", a later migration added something that
+   points at these tables. Nothing has changed yet: drop that object, then run it again.
+4. Apply every migration, in order, because the restore put the tables back as they were that
+   night. Running one twice is harmless.
+   ```bash
+   cd /opt/hrserv
+   for f in migrations/*.sql; do
+       dc exec -T postgres psql -U hrserv -d hrserv -v ON_ERROR_STOP=1 < "$f" || break
+   done
+   ```
 5. `dc start hrserv`, check `/healthz`, and send one test upload.
 6. Delete the decrypted dump.
+7. On a new primary, do Path B step 5 (monitoring), then **set up its backups**:
+   §"After a failover" above. Until then it has none.
 
 If the old key may have leaked, rotate it now, after the restore (`docs/KEY_ROTATION.md`).
 Submissions made after the dump are only in the notification emails.
