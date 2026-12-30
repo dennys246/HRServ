@@ -8,24 +8,23 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
-## A Mac node's compose file is a local edit of a tracked script
+## The production Mac still carries its role as a local edit
 
-**Where:** `COMPOSE_ROLE_FILE` in `deploy/launchd/bin/hrserv-up.sh`.
+**Where:** `COMPOSE_ROLE_FILE` in `deploy/launchd/bin/hrserv-up.sh` on big-mac-mini, as checked
+out there.
 
-**Symptom:** The committed default is the replica file, so a node on the primary file carries
-an uncommitted edit. A pull or checkout can revert it, and the next boot then starts the
-other data volume as a replica. On Linux the same setting is a systemd drop-in outside the
-repository, which git can't touch.
+**Symptom:** The boot script now reads the role from `~/.hrserv/node.env`, outside the
+repository, and refuses to start the stack without it. A Mac set up before that change has
+the role as an uncommitted edit of the script instead, which a pull or checkout can revert;
+the next boot would then start the other data volume as a replica.
 
-The script's own comment is also wrong: it says to change the file after a promotion, which
-would start the other database. `docs/FAILOVER.md` §"The one rule" is right.
+**Why deferred:** Moving it means dropping that local edit and pulling on the production
+primary, which the owner does by hand, at a quiet time.
 
-**Why deferred:** Any change to this file, even to a comment, makes the next pull on the
-production Mac stop on its local edit, so it needs its own supervised rollout there.
-
-**Resolve when:** the production Mac's boot chain is next changed. Fix: read
-`COMPOSE_ROLE_FILE` from a file outside the working tree, fail when it isn't set, and correct
-the comment.
+**Resolve when:** the next deploy to the production Mac. Follow `deploy/launchd/README.md`
+§"Moving a node whose role is still an edit of the script", then delete this entry, the
+"If the command prints nothing" part of the role rule in `AGENTS.md`, and the "If the pull
+stops on a local change" paragraph in `docs/OPERATIONS.md`.
 
 ## A Mac replica has no replication heartbeat
 

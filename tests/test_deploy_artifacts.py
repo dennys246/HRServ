@@ -180,7 +180,162 @@ def test_hrserv_script_uses_role_file_plus_macos_override() -> None:
     # Both compose files must be passed; the override is what makes the
     # port bind work under Colima at all.
     assert "docker-compose.macos.yml" in text
-    assert "COMPOSE_ROLE_FILE:-docker-compose.replica.yml" in text
+
+
+HRSERV_UP = LAUNCHD_DIR / "bin" / "hrserv-up.sh"
+ROLE_FILES = ["docker-compose.primary.yml", "docker-compose.replica.yml"]
+
+# Stands in for docker: records each call, and answers `info` at once.
+FAKE_DOCKER = """#!/bin/bash
+echo "$*" >> "$DOCKER_CALLS"
+"""
+
+
+def _run_hrserv_up(
+    tmp_path: Path, node_env: str | None, *args: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run the boot script against a fake docker; return its result and docker's calls."""
+    docker = tmp_path / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    calls = tmp_path / "docker-calls"
+    calls.touch()
+    env_file = tmp_path / "node.env"
+    if node_env is not None:
+        env_file.write_text(node_env)
+    result = subprocess.run(
+        ["/bin/bash", str(HRSERV_UP), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+        cwd=tmp_path,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "HRSERV_NODE_ENV": str(env_file),
+            "HRSERV_DIR": "/opt/hrserv",
+            "DOCKER_BIN": str(docker),
+            "DOCKER_CALLS": str(calls),
+            "DOCKER_WAIT_SECS": "5",
+            # A role left in the environment must not count: only the file does.
+            "COMPOSE_ROLE_FILE": "docker-compose.replica.yml",
+        },
+    )
+    return result, calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize("role_file", ROLE_FILES)
+def test_hrserv_script_boots_the_role_named_outside_the_repository(
+    tmp_path: Path, role_file: str
+) -> None:
+    result, calls = _run_hrserv_up(tmp_path, f"COMPOSE_ROLE_FILE={role_file}\n")
+
+    assert result.returncode == 0, result.stderr
+    files = f"-f /opt/hrserv/docker/{role_file} -f /opt/hrserv/docker/docker-compose.macos.yml"
+    assert calls == [
+        "info",
+        f"compose {files} down --remove-orphans",
+        f"compose {files} up -d",
+        f"compose {files} ps",
+    ]
+
+
+@pytest.mark.parametrize(
+    "node_env",
+    [
+        None,
+        "",
+        "# COMPOSE_ROLE_FILE=docker-compose.primary.yml\n",
+        "COMPOSE_ROLE_FILE=\n",
+        "COMPOSE_ROLE_FILE=docker-compose.test.yml\n",
+        "COMPOSE_ROLE_FILE=../docker-compose.primary.yml\n",
+        "COMPOSE_ROLE_FILE=docker-compose.primary.yml -v\n",
+        "COMPOSE_ROLE_FILE=docker-compose.primary.yml\nCOMPOSE_ROLE_FILE=docker-compose.replica.yml\n",
+        "COMPOSE_ROLE_FILE=$(touch pwned)docker-compose.primary.yml\n",
+        "COMPOSE_ROLE_FILE=docker-compose.replica.yml\n\nCOMPOSE_ROLE_FILE=\n",
+        "COMPOSE_ROLE_FILE=docker-compose.primary.yml\r\n",
+        "COMPOSE_ROLE_FILE=\"docker-compose.primary.yml'\n",
+        "export COMPOSE_ROLE_FILE=docker-compose.primary.yml\n",
+    ],
+    ids=[
+        "missing",
+        "empty",
+        "commented",
+        "blank",
+        "other-file",
+        "path",
+        "extra",
+        "two",
+        "code",
+        "second-blank",
+        "crlf",
+        "mixed-quotes",
+        "export",
+    ],
+)
+@pytest.mark.parametrize("args", [(), ("--print-role",)], ids=["boot", "print-role"])
+def test_hrserv_script_touches_nothing_without_a_valid_role(
+    tmp_path: Path, node_env: str | None, args: tuple[str, ...]
+) -> None:
+    """No default: the other role's file would start another database, looking healthy."""
+    result, calls = _run_hrserv_up(tmp_path, node_env, *args)
+
+    assert result.returncode == 1
+    assert calls == [], "docker was called without a known role"
+    assert "node.env" in result.stderr
+    assert "COMPOSE_ROLE_FILE=docker-compose.primary.yml" in result.stderr
+    assert not (tmp_path / "pwned").exists(), "the file's contents were executed"
+
+
+def test_hrserv_script_refuses_a_directory_where_the_role_file_should_be(tmp_path: Path) -> None:
+    (tmp_path / "node.env").mkdir()
+    result, calls = _run_hrserv_up(tmp_path, None)
+    assert result.returncode == 1
+    assert calls == []
+
+
+def test_print_role_refuses_extra_arguments(tmp_path: Path) -> None:
+    result, calls = _run_hrserv_up(
+        tmp_path, "COMPOSE_ROLE_FILE=docker-compose.primary.yml\n", "--print-role", "now"
+    )
+    assert result.returncode == 1
+    assert calls == []
+
+
+@pytest.mark.parametrize("quote", ["", '"', "'"], ids=["bare", "double", "single"])
+@pytest.mark.parametrize("role_file", ROLE_FILES)
+def test_print_role_names_the_compose_file_and_changes_nothing(
+    tmp_path: Path, role_file: str, quote: str
+) -> None:
+    node_env = f"# this node's role\nOTHER=1\nCOMPOSE_ROLE_FILE={quote}{role_file}{quote}\n"
+    result, calls = _run_hrserv_up(tmp_path, node_env, "--print-role")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{role_file}\n"
+    assert calls == []
+
+
+def test_hrserv_script_refuses_an_unknown_argument(tmp_path: Path) -> None:
+    result, calls = _run_hrserv_up(
+        tmp_path, "COMPOSE_ROLE_FILE=docker-compose.primary.yml\n", "--print-rol"
+    )
+    assert result.returncode == 1
+    assert calls == [], "a mistyped --print-role must not restart the stack"
+
+
+def test_role_is_not_a_tracked_setting_any_more() -> None:
+    """A role inside a tracked file is a local edit that a pull or checkout can undo."""
+    text = HRSERV_UP.read_text()
+    assert "COMPOSE_ROLE_FILE:-" not in text
+    assert 'NODE_ENV="${HRSERV_NODE_ENV:-$HOME/.hrserv/node.env}"' in text
+
+
+def test_installer_checks_the_role_before_installing() -> None:
+    text = (LAUNCHD_DIR / "install.sh").read_text()
+    check = text.index('bin/hrserv-up.sh" --print-role')
+    assert check < text.index("# --- Install")
+    assert '-f "$HRSERV_DIR/docker/$ROLE_FILE"' in text, "config check must use this node's role"
 
 
 def test_both_role_files_feed_initdb_all_role_passwords() -> None:
