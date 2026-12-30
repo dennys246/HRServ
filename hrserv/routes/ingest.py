@@ -36,7 +36,12 @@ from starlette.requests import ClientDisconnect
 from hrserv.access import AccessKeysUnavailableError, AccessTokenInvalidError, AccessVerifier
 from hrserv.auth import authenticate
 from hrserv.config import NodeRole
-from hrserv.db import SubmissionConflictError, SubmissionInsert, insert_submission
+from hrserv.db import (
+    DatabaseBusyError,
+    SubmissionConflictError,
+    SubmissionInsert,
+    insert_submission,
+)
 from hrserv.models import HRFSubmissionMeta, IngestResponse
 
 logger = logging.getLogger("hrserv.ingest")
@@ -54,6 +59,8 @@ MULTIPART_OVERHEAD_BYTES = 64 * 1024
 # every indexed value under that even at four bytes per character.
 MAX_STORED_FILENAME_CHARS = 255
 MAX_META_FIELD_CHARS = 512
+
+BUSY_MESSAGE = "Server is busy. Please try again in a minute."
 
 # The only JSON escapes that can decode to text Postgres refuses: NUL and
 # surrogates. Payloads without them skip the walk in _unstorable_text.
@@ -122,7 +129,14 @@ async def upload_json(request: Request) -> PlainTextResponse | IngestResponse:
     x_api_key = headers.get("x-api-key")
     if not x_api_key:
         return await _refuse_unread(request, body_limit, 401, "Missing x-api-key header")
-    matched = await authenticate(pool, x_api_key, required_scope=INGEST_SCOPE)
+    try:
+        matched = await authenticate(pool, x_api_key, required_scope=INGEST_SCOPE)
+    except DatabaseBusyError:
+        logger.warning(
+            "Refused upload: no database connection in time to check the API key "
+            "(pool full, or Postgres not answering)"
+        )
+        return await _refuse_unread(request, body_limit, 503, BUSY_MESSAGE)
     if matched is None:
         return await _refuse_unread(request, body_limit, 401, "Invalid API key")
 
@@ -225,6 +239,14 @@ async def upload_json(request: Request) -> PlainTextResponse | IngestResponse:
         return _client_error(
             409, "A different upload is already stored under this file name. Please submit again."
         )
+    except DatabaseBusyError:
+        logger.warning(
+            "Refused upload: no database connection in time to store %r (api_key=%s; "
+            "pool full, or Postgres not answering)",
+            stored_filename,
+            matched.id,
+        )
+        return _client_error(503, BUSY_MESSAGE)
 
     logger.info(
         "Ingested submission id=%d stored_filename=%r api_key=%s size=%d",

@@ -8,22 +8,6 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
-## cloudflared.yml drift policy
-
-**Where:** `docker/cloudflared.yml`
-
-**Symptom:** The file is informational — the real config lives in the
-Cloudflare dashboard. A future operator editing the file and not the
-dashboard sees no effect; the reverse drift is also silent.
-
-**Why deferred:** No automated way to diff against the dashboard without an
-API token in CI, which is out of scope for the bootstrap.
-
-**Resolve when:** Phase 3 cutover, or earlier if a real drift incident
-happens. The fix is either (a) write a script that pulls the current
-dashboard config and diffs it against the committed file, or (b) accept the
-file as documentation-only and rename it `cloudflared.example.yml`.
-
 ## A Mac node's compose file is a local edit of a tracked script
 
 **Where:** `COMPOSE_ROLE_FILE` in `deploy/launchd/bin/hrserv-up.sh`.
@@ -154,26 +138,19 @@ repair than a loss.
 **Resolve when:** duplicates appear (same `content_sha256` or study and size, minutes
 apart), or the next hrfunc-web change to uploads.
 
-## Connection-pool exhaustion under burst
+## A burst of uploads larger than the pool is turned away
 
-**Where:** `hrserv/config.py:db_pool_max_size=8` + `pool.acquire()` blocks
-indefinitely.
+**Where:** `hrserv/config.py:db_pool_max_size=8`, `hrserv/db.py:ACQUIRE_TIMEOUT_SECONDS`.
 
-**Symptom:** A burst of >8 concurrent uploads queues on the pool. With
-insert_submission holding a connection, request latency spikes and the
-frontend's 10s timeout fires before HRServ responds. Shadow forwards land
-with `primary_status=None`. Divergence guaranteed.
+**Symptom:** With more than 8 uploads in flight, the ninth waits up to 2 seconds for a
+database connection (twice per upload at most) and is then answered 503 "Server is busy". Nothing is lost, and the
+researcher retries, but a bulk-upload tool would see many of those.
 
-Health checks no longer add to this: `/healthz` shares one cached database
-check, and that check gives up after 3 seconds instead of waiting.
+**Why deferred:** Uploads are sparse today, and failing fast is the right answer to a
+burst the frontend would otherwise time out on.
 
-**Why deferred:** Current traffic is researcher uploads (sparse, not bursty).
-Real risk only if a bulk-upload tool ever emerges.
-
-**Resolve when:** before adding any feature that could generate bursty
-traffic (e.g., a "submit batch of HRFs" UI). Fixes: bump pool max, add
-`pool.acquire(timeout=5)` so requests fail fast instead of piling up,
-release the connection between auth and insert.
+**Resolve when:** before adding any feature that sends uploads in bulk. Fix: raise the
+pool size together with the worker count (see "Re-enable multi-worker uvicorn").
 
 ## hrfunc-web 5MB limit checks wrong byte sequence
 
@@ -241,29 +218,6 @@ frontend traffic from Render uses public DNS, not affected.
 **Resolve when:** Whenever the operator gets annoyed enough to point Mac's
 network preferences at 1.1.1.1 instead of the home router. Documented in
 `docs/PHASE_2A_HRSERV1_SETUP.md` Step 9 for future operators.
-
-## API key rotation needs `expires_at` for clean overlap
-
-**Where:** `migrations/0001_init.sql` (`api_keys` table), `mint_key.py`.
-
-**Symptom:** Current rotation requires either mint-with-new-label (so
-both old and new exist temporarily) or delete-and-mint (with a downtime
-window). No clean `expires_at` column to express "this key is valid until
-X, then disable automatically."
-
-**Why deferred:** Single key in production today; manual rotation per
-`docs/KEY_ROTATION.md` works. Real need emerges when multiple frontends
-(e.g., a future API gateway) each have their own key.
-
-**Resolve when:** second `api_keys` row gets minted. Fix: add
-`expires_at TIMESTAMPTZ NULL` to schema (a new migration), update
-`find_active_api_key` to filter `WHERE expires_at IS NULL OR expires_at
-> now()`, update mint_key to accept `--expires-at`.
-
-## Shadow latency not logged
-
-**Resolved (moot):** the shadow window closed on 2026-05-14 and hrfunc-web removed
-the dual-write code.
 
 ## Legacy host Postgres 17 data dir still present
 
@@ -427,24 +381,6 @@ specifically about hrserv-becoming-healthy timing for cloudflared.
 **Resolve when:** Investigate after the next clean reboot — run
 `docker compose logs cloudflared --since 2m` and look for any
 "connection refused" / "no such host" lines during boot.
-
-## Documentation discoverability: index in README
-
-**Where:** `README.md` (project root).
-
-**Why deferred:** The repo has accumulated ~10 docs in `docs/` and they
-aren't indexed from the README. A future operator landing on the repo
-fresh wouldn't know `docs/NETWORK_TROUBLESHOOTING.md` exists.
-
-**What to add:** A short "Documentation" section in README.md linking
-to each doc with a one-line description. Cross-link from CLAUDE.md too.
-
-**Resolve when:** Any tidy-up PR. Low-priority since current operators
-(just Denny) know where things are.
-
-**Resolved 2026-07-15:** README's Quick reference table refreshed to cover
-every doc (added the launchd README and NETWORK_TROUBLESHOOTING, removed
-stale status annotations) as part of the multi-OS setup docs pass.
 
 ## replica.conf's primary_conninfo env-expansion comment is false
 

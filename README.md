@@ -86,7 +86,7 @@ hrserv/
       ingest.py            POST /upload_json
       health.py            GET /healthz
     scripts/mint_key.py    `hrserv-mint-key` console script
-  migrations/              0001 baseline schema, 0002 API key SHA-256
+  migrations/              0001 baseline schema, 0002 API key SHA-256, 0003 API key end date
   docker/                  Dockerfile, compose (primary/replica/test), postgres configs
   scripts/                 backup.sh, backup_archive.sh, promote_replica.sh, check_replica.sh, mint_key.py (thin wrapper)
   docs/                    ARCHITECTURE, OPERATIONS, NEW_NODE_SETUP, KEY_ROTATION,

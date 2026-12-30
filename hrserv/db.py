@@ -14,6 +14,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import asyncpg
@@ -33,6 +34,20 @@ class APIKeyRecord:
 
     id: str
     scopes: tuple[str, ...]
+
+
+# How long one step of a request waits for a database connection. An upload takes
+# two, one to check the key and one to store the row, so it waits 4 s at most:
+# well inside the frontend's 10 s, after which the researcher is told the upload
+# failed although it might still be stored.
+ACQUIRE_TIMEOUT_SECONDS = 2.0
+
+
+class DatabaseBusyError(Exception):
+    """No database connection in time: the pool is full, or Postgres is not answering.
+
+    Nothing was read or written.
+    """
 
 
 class SubmissionConflictError(Exception):
@@ -217,16 +232,32 @@ class StandbyCache:
             return self._standby
 
 
+@asynccontextmanager
+async def _connection(pool: asyncpg.Pool) -> AsyncIterator[asyncpg.Connection]:
+    """A pooled connection for one request, or DatabaseBusyError if none comes free in time."""
+    try:
+        conn = await pool.acquire(timeout=ACQUIRE_TIMEOUT_SECONDS)
+    except TimeoutError as exc:
+        raise DatabaseBusyError from exc
+    try:
+        yield conn
+    finally:
+        await pool.release(conn)
+
+
 async def find_active_api_key(pool: asyncpg.Pool, key_sha256: str) -> APIKeyRecord | None:
-    """Return the unrevoked key with this SHA-256, if there is one."""
-    row = await pool.fetchrow(
-        """
-        SELECT id, scopes
-        FROM api_keys
-        WHERE key_sha256 = $1 AND revoked_at IS NULL
-        """,
-        key_sha256,
-    )
+    """Return the key with this SHA-256 if it is neither revoked nor past its end date."""
+    async with _connection(pool) as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT id, scopes
+            FROM api_keys
+            WHERE key_sha256 = $1
+              AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > now())
+            """,
+            key_sha256,
+        )
     if row is None:
         return None
     return APIKeyRecord(id=row["id"], scopes=tuple(row["scopes"]))
@@ -238,6 +269,7 @@ async def insert_api_key(
     label: str,
     key_sha256: str,
     scopes: Sequence[str] = ("ingest",),
+    expires_at: datetime | None = None,
 ) -> None:
     """Insert a new API key row. The plaintext never reaches this module.
 
@@ -246,12 +278,13 @@ async def insert_api_key(
     """
     await pool.execute(
         """
-        INSERT INTO api_keys (id, key_sha256, scopes)
-        VALUES ($1, $2, $3)
+        INSERT INTO api_keys (id, key_sha256, scopes, expires_at)
+        VALUES ($1, $2, $3, $4)
         """,
         label,
         key_sha256,
         list(scopes),
+        expires_at,
     )
 
 
@@ -264,7 +297,7 @@ async def insert_submission(pool: asyncpg.Pool, sub: SubmissionInsert) -> int:
     answering with the old id would tell the sender their upload was stored when
     it was dropped.
     """
-    async with pool.acquire() as conn, conn.transaction():
+    async with _connection(pool) as conn, conn.transaction():
         row = await conn.fetchrow(
             """
             INSERT INTO hrf_submissions (

@@ -214,6 +214,41 @@ def test_both_role_files_pass_the_access_values_to_the_app() -> None:
             assert f"{var}: ${{{var}:-}}" in text, f"{role_file} does not pass {var}"
 
 
+def test_both_role_files_pass_the_healthz_cache_setting_with_the_apps_default() -> None:
+    from hrserv.config import Settings
+
+    default = Settings.model_fields["healthz_cache_seconds"].default
+    for role_file in ("docker-compose.primary.yml", "docker-compose.replica.yml"):
+        text = (REPO_ROOT / "docker" / role_file).read_text()
+        assert f"HEALTHZ_CACHE_SECONDS: ${{HEALTHZ_CACHE_SECONDS:-{default:g}}}" in text, role_file
+
+
+def test_every_migration_is_named_wherever_migrations_are_applied() -> None:
+    """There is no migration runner: three files each list them by name."""
+    migrations = sorted(path.name for path in (REPO_ROOT / "migrations").glob("*.sql"))
+    assert migrations, "no migrations found"
+    for listing in (
+        ".github/workflows/ci.yml",
+        "docker/postgres/initdb/01-create-roles.sh",
+        "docker/postgres/test-initdb/01-apply-migrations.sh",
+    ):
+        text = (REPO_ROOT / listing).read_text()
+        positions = [text.find(name) for name in migrations]
+        assert -1 not in positions, f"{listing} does not apply every migration"
+        assert positions == sorted(positions), f"{listing} applies migrations out of order"
+
+
+def test_tunnel_example_publishes_only_health_and_upload() -> None:
+    """A hostname rule without a path would publish everything the app serves."""
+    text = (REPO_ROOT / "docker" / "cloudflared.example.yml").read_text()
+    rules = re.findall(r"^  - hostname: (\S+)\n    path: (\S+)\n", text, flags=re.M)
+    assert dict(rules) == {
+        "api.hrfunc.org": "^/(healthz|upload_json)$",
+        "<node>.hrfunc.org": "healthz",
+    }
+    assert len(rules) == len(re.findall(r"^  - hostname:", text, flags=re.M))
+
+
 def test_macos_override_replaces_tailnet_port_bind() -> None:
     text = MACOS_OVERRIDE.read_text()
     # `!override` is load-bearing: without it compose MERGES the ports lists

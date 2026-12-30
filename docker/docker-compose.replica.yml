@@ -88,6 +88,8 @@ services:
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       LOG_LEVEL: INFO
+      # Seconds one database check is shared by /healthz requests. 0 checks every time.
+      HEALTHZ_CACHE_SECONDS: ${HEALTHZ_CACHE_SECONDS:-2}
     networks:
       - internal
 

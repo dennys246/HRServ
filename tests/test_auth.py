@@ -94,3 +94,18 @@ def test_fingerprint_is_sha256_hex() -> None:
         fingerprint_secret("hello")
         == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     )
+
+
+@pytest.mark.integration
+async def test_key_stops_working_at_its_end_date_and_not_before(pool: asyncpg.Pool) -> None:
+    for label, secret, ends in [
+        ("ended", "secret-ended", "now() - interval '1 second'"),
+        ("ending", "secret-ending", "now() + interval '1 hour'"),
+        ("open", "secret-open", "NULL"),
+    ]:
+        await insert_api_key(pool, label=label, key_sha256=fingerprint_secret(secret))
+        await pool.execute(f"UPDATE api_keys SET expires_at = {ends} WHERE id = $1", label)
+
+    assert await authenticate(pool, "secret-ended", required_scope="ingest") is None
+    assert await authenticate(pool, "secret-ending", required_scope="ingest") is not None
+    assert await authenticate(pool, "secret-open", required_scope="ingest") is not None
