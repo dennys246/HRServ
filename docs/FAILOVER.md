@@ -14,6 +14,8 @@
 > other database holds the submissions, and backups are not installed yet
 > (`docs/BACKUP_RESTORE.md`), so try to recover the old data first. On a Mac it is
 > inside Colima's `default` VM: **never run `colima delete`**, which destroys it.
+> If you have a backup to restore, don't mint a key: follow `docs/BACKUP_RESTORE.md`
+> §"Restore for real" instead.
 > As a last resort, the frontend's submission notification emails carry a copy of each
 > upload's JSON.
 
@@ -87,8 +89,8 @@ and prepare these BEFORE a failover window, not during one:
    bridge address — that's the proxying, not a bug (adjusts Step 5.6's
    verification and NEW_NODE_SETUP Step 10's expected output).
 4. **Backups.** The nightly job runs on the primary only, so a failover moves it:
-   set it up on the new primary and stop it on the old one
-   (`docs/BACKUP_RESTORE.md` §Setup).
+   follow `docs/BACKUP_RESTORE.md` §"After a failover". An old primary that keeps
+   backing up can hide that the new one isn't.
 
 ## Step 1 — fence the old primary
 

@@ -503,26 +503,6 @@ to each doc with a one-line description. Cross-link from CLAUDE.md too.
 every doc (added the launchd README and NETWORK_TROUBLESHOOTING, removed
 stale status annotations) as part of the multi-OS setup docs pass.
 
-## Tailscale key expiry calendar reminder
-
-**Where:** jib-jab's Tailscale node key, deadline ~2026-11-07.
-
-**Symptom if expired:** `tailscale wait` (now installed via the
-docker.service drop-in) blocks until `TimeoutStartSec=120` fires,
-docker.service fails, hrserv.service fails, no HRServ until manual
-intervention. The 120s bound makes this a clean failure (not infinite
-hang) but it's still an outage.
-
-**Why deferred:** Calendar item, not code.
-
-**Resolve when:** Calendar reminder for 2026-10-15 to either:
-1. Disable key expiry in Tailscale admin (preferred for servers), or
-2. Manually re-auth jib-jab via `sudo tailscale up`.
-
----
-
-# Added 2026-07-15 — surfaced by the macOS boot-chain parallel review
-
 ## promote_replica.sh cannot actually promote
 
 **Where:** `scripts/promote_replica.sh:92` and `:98`, plus the literal

@@ -43,6 +43,8 @@ if [[ -f "$OPERATOR_HOME/.hrserv/backup.env" ]]; then
         exit 1
     fi
 else
+    # A retired primary must not start backing up again at its next boot.
+    rm -f /Library/LaunchDaemons/com.hrfunc.backup.plist
     echo "NOTE: no $OPERATOR_HOME/.hrserv/backup.env, so the nightly backup is not installed."
     echo "The primary needs it: docs/BACKUP_RESTORE.md"
 fi

@@ -26,6 +26,10 @@ How it behaves (`scripts/backup.sh`):
   others, but the run fails.
 - The heartbeat URL is requested only after every copy is verified, so a missed, failed or
   partial backup all look the same to the monitor: silence.
+- If there are fewer submissions than at the last good backup, the dump is still made and
+  copied, but the run fails and local pruning stops. Nothing in HRServ deletes submissions, so
+  find out why. If it was intended, delete `last-good-count` in the local backup folder.
+- It refuses to run on a replica.
 
 ## Setup
 
@@ -35,31 +39,40 @@ How it behaves (`scripts/backup.sh`):
 age-keygen -o hrserv-backup.key     # prints the public key, age1...
 ```
 
-Store the whole private key file in the password manager **and** in one offline place. Then
-delete the file. **Without this key no backup can be restored**, and nobody can recover it.
+Keep it in at least two places that are neither the primary nor a peer, one of them
+offline. Lock any copy that travels, such as one on a flash drive, with a passphrase
+(`age -p -o hrserv-backup.key.age hrserv-backup.key`; `age -d -i` accepts the locked file).
+Check that each stored copy can decrypt something. **Without this key no backup can be
+restored**, and nobody can recover it. For extra safety, create a second key, store it
+elsewhere, and list both public keys in `AGE_RECIPIENTS`: either one can then restore.
 
-### 2. On each peer
+### 2. On each peer (Linux)
 
-Create the folder, then let the primary's backup key write to it and do nothing else:
+Dumps arrive in `incoming`. The peer then moves them to `nightly`, where the primary's key
+can't reach them. Create both, and copy in the script that does the moving:
 
 ```bash
-mkdir -p ~/hrserv-backups/nightly && chmod 700 ~/hrserv-backups ~/hrserv-backups/nightly
+mkdir -p ~/hrserv-backups/incoming ~/hrserv-backups/nightly && chmod -R go= ~/hrserv-backups
+# from a checkout of this repository:
+scp scripts/backup_archive.sh <peer>:hrserv-backups/
 ```
 
 Add one line to `~/.ssh/authorized_keys` (`rrsync` ships with Debian's and Ubuntu's rsync):
 
 ```
-command="/usr/bin/rrsync -wo -no-del /home/<operator>/hrserv-backups/nightly",restrict ssh-ed25519 AAAA... hrserv-backup
+command="/usr/bin/rrsync -wo -no-del /home/<operator>/hrserv-backups/incoming",restrict ssh-ed25519 AAAA... hrserv-backup
 ```
 
-With that line the primary can't read, list or delete backups there, or open a shell. It
-could still overwrite a file. Don't add `-no-overwrite` to stop that: it makes the
-checksum comparison skip existing files, so a damaged copy would pass.
+With that line the primary can only add or overwrite files in `incoming`: no reading,
+deleting or shell. Someone who took over the primary could spoil the latest dump or send bad
+ones, but not touch the history. Don't add `-no-overwrite`: it makes the checksum comparison
+skip existing files, so a damaged copy would pass.
 
-The peer deletes its own old copies. In the operator's crontab (`crontab -e`):
+In the operator's crontab (`crontab -e`), move the dumps and prune old ones every hour.
+It keeps 365 days, and always the newest 30 whatever their age:
 
 ```
-30 4 * * * find $HOME/hrserv-backups/nightly -type f -name 'hrserv-*.dump.age' -mtime +365 -delete
+30 * * * * /bin/bash $HOME/hrserv-backups/backup_archive.sh $HOME/hrserv-backups >> $HOME/hrserv-backups/archive.log 2>&1
 ```
 
 ### 3. On the primary
@@ -97,8 +110,21 @@ Run it once by hand and read the output: `/opt/hrserv/scripts/backup.sh`. Then s
 
 Then do the drill.
 
-After a failover, set this up on the new primary and stop it on the old one
-(`sudo launchctl bootout system/com.hrfunc.backup`, or remove the cron line).
+### After a failover
+
+1. **Stop it on the old primary for good**, before it next boots as anything else. An old
+   primary that keeps running alone would send stale dumps, and its heartbeat would hide that
+   the new primary has none.
+   - macOS: `mv ~/.hrserv/backup.env ~/.hrserv/backup.env.retired`, then
+     `sudo launchctl bootout system/com.hrfunc.backup` and
+     `sudo rm /Library/LaunchDaemons/com.hrfunc.backup.plist`. `bootout` alone lasts only until
+     the next boot.
+   - Linux: move `backup.env` aside the same way and remove the cron line.
+   - If you can't reach it, remove its key from each peer's `authorized_keys`.
+2. **Set up step 3 on the new primary with a new heartbeat URL**, so that the old one can't
+   answer for it. It needs its own SSH key in each peer's `authorized_keys`.
+3. **Choose its peers again.** The new primary can't be its own peer, and one peer must still
+   be at a different site from it. A Mac can't be a peer (macOS has no `rrsync`).
 
 ## Restore drill
 
@@ -108,7 +134,7 @@ machine that has the private key: neither the primary nor a peer.
 ```bash
 mkdir -m 700 drill && cd drill
 scp <off-site-peer>:hrserv-backups/nightly/<newest file> latest.dump.age
-age -d -i hrserv-backup.key -o latest.dump latest.dump.age
+age -d -i <path to the private key> -o latest.dump latest.dump.age
 
 docker run --rm -d --name pg-restore-drill -e POSTGRES_PASSWORD=drill \
     -p 127.0.0.1:55433:5432 postgres:16
@@ -118,8 +144,6 @@ createdb -h 127.0.0.1 -p 55433 -U postgres drill
 pg_restore -h 127.0.0.1 -p 55433 -U postgres -d drill \
     --no-owner --no-privileges --exit-on-error latest.dump
 ```
-
-On the shared Mac host, use `docker --context colima`.
 
 Run this against both the drill and the primary:
 
@@ -143,8 +167,10 @@ Record the date and result in `docs/drill-log.md` (create it the first time).
 
 First keep whatever is left of the damaged database, if you can still reach it.
 
-1. Stand up a primary (`docs/NEW_NODE_SETUP.md`, Path B), or use the surviving one. Stop the
-   app so nothing writes during the restore: `dc stop hrserv`.
+1. Stand up a primary (`docs/NEW_NODE_SETUP.md`, Path B, steps 1 to 3 only), or use the
+   surviving one. **Don't mint a key or change Render:** the restore replaces the key table,
+   so it would delete a new key and bring back the one Render already has. Stop the app so
+   nothing writes during the restore: `dc stop hrserv`.
 2. Decrypt the newest good dump on the machine that has the private key and copy it over.
 3. Restore. This **replaces** both tables, so check that you are on the right node:
    ```bash
@@ -154,6 +180,5 @@ First keep whatever is left of the damaged database, if you can still reach it.
 4. `dc start hrserv`, check `/healthz`, and send one test upload.
 5. Delete the decrypted dump.
 
-API keys are part of the dump, so the frontend's key keeps working. Mint a new one only if
-the old one may have leaked. Submissions made after the dump are only in the notification
-emails.
+If the old key may have leaked, rotate it now, after the restore (`docs/KEY_ROTATION.md`).
+Submissions made after the dump are only in the notification emails.

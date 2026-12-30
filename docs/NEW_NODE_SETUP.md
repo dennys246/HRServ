@@ -48,6 +48,8 @@ like 2026-07-15 — the flow is shorter:
    1016. The path must include `upload_json`: until 2026-12-29 the live route allowed
    only `healthz`, so every upload got a 404 while monitoring stayed green.
 3. Step 9 + 9.5 (bring-up + boot chain + reboot drills).
+   **Restoring a backup? Stop here** and follow `docs/BACKUP_RESTORE.md` §"Restore for
+   real": it brings back the existing key, and would delete one minted now.
 4. Mint the frontend's key: `dc exec hrserv hrserv-mint-key --label
    render-frontend`, then set `HRFUNC_API_KEY` on Render (hrfunc-web).
 5. Smoke-test a real upload through hrfunc.org; unpause/point the
@@ -65,8 +67,8 @@ For the long-form history of the first Linux node, see
 |---|---|---|
 | Purpose | Validate replication mechanics before production stakes | Real DR for the current primary |
 | Data | Non-canonical; can be wiped + rebuilt freely | Canonical from the moment it catches up |
-| Location | Same building as the primary OK | MUST be different building/site |
-| Backup leg | Doesn't count toward triple-copy | Counts toward triple-copy |
+| Location | Same building as the primary OK | At least one must be in a different building/site |
+| Receives backups | Not needed | Yes (Step 12) |
 | When deleted | When prod replica arrives | Never (or when retired) |
 
 > **Replicating from a macOS primary?** Settle this before Step 4. Its Postgres listens
