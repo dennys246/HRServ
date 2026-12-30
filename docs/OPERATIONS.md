@@ -44,7 +44,7 @@ dc logs --tail 200 cloudflared                 # tunnel health
 ## Useful shell aliases
 
 Every `dc` in these docs is an alias for the node's own compose files. For a
-**primary**:
+node **set up as a primary**:
 
 ```bash
 # Linux (~/.bashrc), run from /opt/hrserv:
@@ -54,10 +54,10 @@ alias dc='docker compose -f docker/docker-compose.primary.yml'
 alias dc='docker --context colima compose -f /opt/hrserv/docker/docker-compose.primary.yml -f /opt/hrserv/docker/docker-compose.macos.yml'
 ```
 
-A replica uses `docker-compose.replica.yml` instead. **Check with `type dc` before
-relying on it:** using the replica file on the primary recreates `hrserv` as a
-replica on a different data volume, so uploads start failing and existing rows
-and keys appear to be gone. They are still in the primary volume.
+A node set up as a replica uses `docker-compose.replica.yml` instead, and keeps it when
+it is promoted (`docs/FAILOVER.md` §"The one rule"). **Check with `type dc` before
+relying on it:** each file has its own data volume, so using the wrong one starts a different
+database. Existing rows and keys appear to be gone, but they are still in the other volume.
 
 Recommended additions (not yet committed; consider adding):
 
@@ -112,8 +112,9 @@ To pull new code from `main`:
 ```bash
 cd /opt/hrserv
 git status --short        # on macOS, note the local role edit in hrserv-up.sh
+grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS: note it
 git pull --ff-only origin main
-grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS primary: must name docker-compose.primary.yml
+grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS: must be the same as before the pull
 dc build hrserv           # only if hrserv/ Python code changed
 dc up -d                  # compose detects changes and recreates only what's needed
 ```
@@ -227,9 +228,10 @@ grep '^COMPOSE_ROLE_FILE' /opt/hrserv/deploy/launchd/bin/hrserv-up.sh   # macOS
 type dc                                      # which role file does the alias use?
 ```
 
-Only if the README and the owner agree that this machine is the primary: set
-`COMPOSE_ROLE_FILE="docker-compose.primary.yml"` in that script,
-then restart as described under "Cloudflare 502 or 503" below. If another machine
+Only if the README and the owner agree that this machine is the primary: on a node that was
+set up as a primary, set `COMPOSE_ROLE_FILE="docker-compose.primary.yml"` in that script. On
+a **promoted replica**, leave the script alone and check that `docker/.env` has
+`NODE_ROLE=primary`. Then restart as described under "Cloudflare 502 or 503" below. If another machine
 is the primary, the hostname points at the wrong tunnel. **Never make a second
 node primary to clear this error.**
 
@@ -257,8 +259,9 @@ Recurred on 2026-05-15 after jib-jab was physically relocated. Symptom:
 > **macOS/Colima node?** The systemd/journalctl commands below have no
 > meaning there. **First check the role**, because the recovery command restarts the
 > stack in whatever role this file names:
-> `grep '^COMPOSE_ROLE_FILE' /opt/hrserv/deploy/launchd/bin/hrserv-up.sh`. On the primary
-> it must say `docker-compose.primary.yml`. Then: recovery is
+> `grep '^COMPOSE_ROLE_FILE' /opt/hrserv/deploy/launchd/bin/hrserv-up.sh`. On a node set
+> up as a primary it must say `docker-compose.primary.yml`; on a promoted replica,
+> `docker-compose.replica.yml`. Then: recovery is
 > `sudo launchctl kickstart -k system/com.hrfunc.hrserv` (the
 > `systemctl restart hrserv` equivalent), escalation is
 > `sudo launchctl kickstart -k system/com.hrfunc.colima`, and the boot
@@ -356,7 +359,7 @@ For these, follow the dedicated runbook:
 - HRServ stack is wedged and a restart doesn't fix it → start with
   `dc down && dc up -d` (preserves named volumes).
 - The primary is unreachable / dead → `docs/FAILOVER.md`. Read its status
-  banner: with no replica, recovery means standing up a fresh primary.
+  banner: while there is no replica, recovery means standing up a fresh primary.
 - Need to restore from backup → `docs/BACKUP_RESTORE.md`.
 
 ## Render-side ops
@@ -407,7 +410,7 @@ The hrfunc-web service runs on Render:
 | Thing | Path / location |
 |---|---|
 | HRServ install, every node | `/opt/hrserv` |
-| Postgres data | named volume `hrserv_pg_data_primary` |
+| Postgres data | named volume `hrserv_pg_data_primary` (`hrserv_pg_data_replica` on a node set up as a replica) |
 | `.env` (gitignored) | `/opt/hrserv/docker/.env` |
 | Safety dump of the unused legacy DB (hrserv-1) | `/var/backups/legacy-hrfuncdb/` |
 | Production backups | `~/.hrserv/backups/nightly` on the primary, `~/hrserv-backups/nightly` on each peer |

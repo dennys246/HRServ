@@ -39,7 +39,7 @@ off-site, since 2026-12-30 ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
 | First-node history (Linux) | [docs/PHASE_2A_HRSERV1_SETUP.md](docs/PHASE_2A_HRSERV1_SETUP.md) |
 | Key rotation | [docs/KEY_ROTATION.md](docs/KEY_ROTATION.md) |
 | Monitoring (wired 2026-07) | [docs/MONITORING.md](docs/MONITORING.md) |
-| Failover | [docs/FAILOVER.md](docs/FAILOVER.md) — read its KNOWN ISSUES banner first |
+| Failover | [docs/FAILOVER.md](docs/FAILOVER.md) — read its status banner first |
 | Network debugging | [docs/NETWORK_TROUBLESHOOTING.md](docs/NETWORK_TROUBLESHOOTING.md) |
 | Backup/restore | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/drill-log.md](docs/drill-log.md) |
 | Shadow validation (historical) | [docs/SHADOW_WINDOW.md](docs/SHADOW_WINDOW.md) |

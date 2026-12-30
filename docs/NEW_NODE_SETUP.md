@@ -235,7 +235,8 @@ grep replication docker/postgres/pg_hba.conf
 # Expected: host    replication     replicator     100.64.X.Y/32  scram-sha-256
 
 # Restart Postgres on the primary to pick up the new pg_hba
-# (check `type dc` first: it must name the primary compose file):
+# (check `type dc` first: it must name the file that node runs from, which is
+# docker-compose.replica.yml on a promoted replica):
 dc restart postgres
 ```
 
@@ -459,12 +460,21 @@ before copying.
 ```bash
 cd /opt/hrserv
 sudo cp deploy/hrserv.service /etc/systemd/system/
+
+# Name this node's compose file. Without it the unit fails to start, on purpose: the wrong
+# file starts a different database. A "Path B" node uses docker-compose.primary.yml.
+sudo mkdir -p /etc/systemd/system/hrserv.service.d
+printf '[Service]\nEnvironment=COMPOSE_ROLE_FILE=docker-compose.replica.yml\n' |
+    sudo tee /etc/systemd/system/hrserv.service.d/role.conf
 sudo systemctl daemon-reload
 sudo systemctl enable hrserv
 # Don't `systemctl start hrserv` from the same terminal you used
 # `dc up -d` from in Step 9 — the unit would `dc down` your running stack.
 # The next host reboot picks it up naturally.
 ```
+
+A promotion does not change this setting; only re-seeding the node as a replica does
+(`docs/FAILOVER.md` §"The one rule").
 
 ### Verify with a deliberate reboot
 

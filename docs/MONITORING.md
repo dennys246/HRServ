@@ -90,8 +90,9 @@ plan offers it; otherwise Pushover's email gateway (a `@pomail.net`
 alias created in Pushover's settings) as an email contact works on any
 tier.
 
-After a failover/role swap nothing here needs editing: the PROD monitor
-follows the hostname, and per-machine monitors don't encode a role. Expect reboot drills on a node to trip its
+After a failover the monitors need no edits: the PROD monitor
+follows the hostname, and per-machine monitors don't encode a role. Check that the new
+primary has a per-machine monitor. Expect reboot drills on a node to trip its
 per-node monitor briefly — that's the alert chain working, not an
 incident.
 
@@ -122,7 +123,7 @@ per year. But the docker layer cache also grows. Check monthly:
 
 ```bash
 df -h /
-du -sh /var/lib/docker/volumes/hrserv_pg_data_primary/ 2>/dev/null
+du -sh /var/lib/docker/volumes/hrserv_pg_data_*/ 2>/dev/null
 ```
 
 Alert threshold: < 10 GB free on the data partition.
@@ -186,7 +187,7 @@ The biggest observability gap:
 Suggested mitigations, in priority order:
 
 1. **Docker logging driver with rotation** — configure
-   `docker-compose.primary.yml` with:
+   both role files with:
    ```yaml
    logging:
      driver: json-file
