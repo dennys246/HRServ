@@ -117,7 +117,7 @@ but seq-scans.
 
 | Service | Container | Host port | Notes |
 |---|---|---|---|
-| `postgres` | postgres:16 | Linux: `${TAILSCALE_IP}:5432`; macOS: `127.0.0.1:15432` | Never public |
+| `postgres` | postgres:16.16-trixie | Linux: `${TAILSCALE_IP}:5432`; macOS: `127.0.0.1:15432` | Never public |
 | `hrserv` | hrserv:local (built locally) | 8000 internal only | uvicorn `--workers 1` |
 | `cloudflared` | cloudflare/cloudflared:latest | none (outbound only) | Authenticates with `TUNNEL_TOKEN` |
 
@@ -130,7 +130,7 @@ role flips).
 - asyncpg ≥0.30
 - pydantic + pydantic-settings ≥2.x
 - FastAPI ≥0.115
-- Postgres 16 (replica must match the major version)
+- Postgres 16, one exact version on every node (named in the compose files)
 
 ## Cross-cutting design choices
 

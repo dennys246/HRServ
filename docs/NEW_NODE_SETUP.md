@@ -23,7 +23,7 @@ divergence, each learned the hard way on big-mac-mini (2026-07-15):
 | Postgres host bind | `${TAILSCALE_IP}:5432` (role compose files) | `127.0.0.1:15432` via `docker/docker-compose.macos.yml` — **always pass it as a second `-f`**; tailnet IPs don't exist inside the Colima VM |
 | Boot orchestration (Step 9.5) | systemd units in `deploy/` | launchd chain in `deploy/launchd/` (`sudo deploy/launchd/install.sh`) |
 | Host prereqs | — | **FileVault OFF**, `pmset -a sleep 0 autorestart 1`, auto-update reboots off |
-| Serving replication to a peer | pg_hba `<peer-ip>/32` rule (Step 4) | `tailscale serve --tcp 5432 tcp://127.0.0.1:15432` + a pg_hba source-address decision — see `docs/FAILOVER.md` §"macOS/Colima notes" |
+| Serving replication to a peer | pg_hba `<peer-ip>/32` rule (Step 4) | `tailscale serve` + `configure_pg_hba.sh --docker-range` (Step 4) |
 | Port pre-flight | `ss -tlnp` | `lsof -iTCP -sTCP:LISTEN` + `docker ps` (co-tenant containers can squat ports) |
 
 Universal rules, any OS: repo lives at `/opt/hrserv`, owned by the operator
@@ -71,10 +71,15 @@ For the long-form history of the first Linux node, see
 | Receives backups | Not needed | Yes (Step 12) |
 | When deleted | When prod replica arrives | Never (or when retired) |
 
-> **Replicating from a macOS primary?** Settle this before Step 4. Its Postgres listens
-> on loopback only, so it needs `tailscale serve`, and the peer then arrives from a
-> Docker bridge address that the `/32` rule in Step 4 never matches. The decision
-> and its trade-offs are in `docs/FAILOVER.md` §"macOS/Colima notes" item 3.
+> **Replicating from a macOS primary?** Its Postgres listens on loopback only, and sees the
+> peer as a Docker address. Step 4 has its own commands for that.
+>
+> **Different processors (ARM and x86)?** Postgres's documentation says a primary and its
+> replica must have the same architecture. We replicate across them anyway: tested on
+> 2026-12-30 with our schema, in both directions, through two promotions (same checksums,
+> clean `amcheck`). The known breakage is in `pg_trgm` indexes, because the two processors
+> order some characters differently. **Don't add `pg_trgm`, or any extension with its own
+> index type, while the nodes differ.** The nightly dumps don't depend on any of this.
 >
 > **Re-seeding a machine that used to be primary?** Fence it first: stop its stack
 > and remove the `api.hrfunc.org` hostname from its tunnel, so it can't take uploads.
@@ -240,6 +245,22 @@ grep replication docker/postgres/pg_hba.conf
 dc restart postgres
 ```
 
+**On a macOS primary,** use these instead. The peer's connection arrives from Docker's gateway,
+so a rule for its tailnet IP never matches; `--docker-range` allows Docker's addresses. Any
+tailnet device, any process on the Mac and possibly a co-tenant's container can then try to log
+in as `replicator`, which can copy the whole database, so its password must be long and random.
+A tailnet access rule that lets only the replica reach port 5432 narrows this further.
+
+```bash
+./scripts/configure_pg_hba.sh --docker-range
+dc restart postgres
+tailscale serve --bg --tcp 5432 tcp://127.0.0.1:15432   # peers dial tailnet port 5432
+tailscale serve status                                  # any other entries belong to co-tenants
+```
+
+To undo it: `tailscale serve --tcp=5432 off`, never `tailscale serve reset`, which also removes
+the co-tenants' entries.
+
 **Never commit this change.** This repo is public, and the substituted file holds
 a real tailnet IP. Keep the committed `pg_hba.conf` as the placeholder template and
 record the value in your password manager or private notes. The file stays dirty in
@@ -247,11 +268,10 @@ git on that node, so re-run `configure_pg_hba.sh` if a pull or checkout reverts 
 
 ## Step 5 — On the current primary: ensure a replication slot exists
 
-Without an explicit slot, `wal_keep_size=1GB` (in
-`docker/postgres/primary.conf`) limits how far behind a replica can fall
-before WAL is removed. Creating a slot guarantees retention indefinitely
-(at the cost of unbounded WAL growth if the replica disappears — monitor
-it).
+A slot makes the primary keep every change until the replica has it. Without one,
+`wal_keep_size` keeps only the last 1 GB. `max_slot_wal_keep_size` (4 GB) stops an absent
+replica from filling the primary's disk: past that the slot is lost (below). If a replica is
+gone for good, drop its slot: `SELECT pg_drop_replication_slot('<name>');`
 
 ```bash
 # On the current primary:
@@ -262,11 +282,22 @@ dc exec postgres \
 # Verify:
 dc exec postgres \
     psql -U postgres -d hrserv -c \
-    "SELECT slot_name, slot_type, active FROM pg_replication_slots;"
+    "SELECT slot_name, slot_type, active, wal_status FROM pg_replication_slots;"
 ```
 
 Replace `hrserv_2` here and in Step 6 with the new node's machine name (`hrserv_1`
 for jib-jab). Slot names use underscores, not hyphens.
+
+### If a slot is lost
+
+`wal_status` says `lost`, and the replica can't catch up. **Never seed onto a lost slot:** it
+appears to work and streams, but the slot keeps nothing, so the next short outage breaks the
+replica again. Do all of this:
+
+1. On the primary: `SELECT pg_drop_replication_slot('<name>');`, then create it again as above.
+2. On the replica: `dc down` (never `-v`). Check that `/healthz` on the primary says `primary`
+   and that this machine is not it, then `docker volume rm hrserv_pg_data_replica`, that one only.
+3. Step 6, then start it again and repeat Step 10.
 
 ## Step 6 — On the new node: bootstrap the data dir via pg_basebackup
 
@@ -287,7 +318,7 @@ read -s -p "REPLICATOR_PASSWORD: " REPLICATOR_PW; echo
 docker run --rm \
     -v hrserv_pg_data_replica:/var/lib/postgresql/data \
     -e PGPASSWORD="$REPLICATOR_PW" \
-    postgres:16 \
+    postgres:16.16-trixie \
     pg_basebackup \
         -h "$PRIMARY_TS_IP" \
         -U replicator \
@@ -392,7 +423,7 @@ Postgres will crash-loop on startup — the committed
 `127.0.0.1` is the parking value per the file's own header — parses
 cleanly, authorizes no real replication peer. The real peer IP replaces it
 only when THIS node serves replication (post-promotion; see
-`docs/FAILOVER.md` §"macOS/Colima notes" item 3 for the macOS caveats).
+Step 4, which differs on macOS).
 
 On macOS, also add `--context colima` and `-f docker/docker-compose.macos.yml`
 to every command below (or just use the `dc` alias from Step 3, which
@@ -563,6 +594,30 @@ dc exec postgres psql -U postgres -d hrserv -c \
 Test write propagation: on the primary, INSERT a sentinel row into a test
 table; on the new node, SELECT it within 1–2 seconds. (Or just upload a
 fresh HRF through hrfunc.org and check `hrf_submissions` on both.)
+
+On a macOS primary `client_addr` is the Docker gateway, not the new node's tailnet IP.
+
+### Get told when replication stops
+
+`/healthz` on the replica stays green when it loses its primary, so set up a heartbeat. In
+healthchecks.io (or similar) add a check with a period of 5 minutes and a grace of 15, then on
+the replica:
+
+```bash
+mkdir -p ~/.hrserv && chmod 700 ~/.hrserv
+(umask 077; echo 'REPLICA_PING_URL=<its ping URL>' > ~/.hrserv/replica.env)
+/opt/hrserv/scripts/check_replica.sh; echo "exit $?"     # no output and exit 0
+# Now check that the dashboard shows the ping: a mistyped URL can also answer 200.
+crontab -e
+```
+
+```
+*/5 * * * * /bin/bash /opt/hrserv/scripts/check_replica.sh >> $HOME/.hrserv/replica-check.log 2>&1
+```
+
+The URL works like a password. The script prints only when something is wrong, so the log stays
+small. Each replica needs its own check and URL. A Mac replica needs a launchd job for this,
+which doesn't exist yet (`docs/FOLLOWUPS.md`).
 
 ## Step 11 — Verify HRServ on the new node correctly refuses writes
 

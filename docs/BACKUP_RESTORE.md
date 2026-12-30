@@ -171,7 +171,7 @@ scp <off-site-peer>:hrserv-backups/nightly/<newest file> latest.dump.age
 age -d -i <path to the private key> -o latest.dump latest.dump.age
 
 docker run --rm -d --name pg-restore-drill \
-    -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=drill postgres:16
+    -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=drill postgres:16.16-trixie
 until docker exec pg-restore-drill pg_isready -h 127.0.0.1; do sleep 1; done
 docker exec -i pg-restore-drill pg_restore -U postgres -d drill \
     --no-owner --no-privileges --exit-on-error < latest.dump

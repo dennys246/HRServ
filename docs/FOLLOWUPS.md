@@ -43,6 +43,19 @@ production Mac stop on its local edit, so it needs its own supervised rollout th
 `COMPOSE_ROLE_FILE` from a file outside the working tree, fail when it isn't set, and correct
 the comment.
 
+## A Mac replica has no replication heartbeat
+
+**Where:** `scripts/check_replica.sh` runs from cron; macOS nodes use `deploy/launchd/`.
+
+**Symptom:** After a failover from a Mac primary, the Mac comes back as the replica. Nothing
+would then alert when its copy stops updating.
+
+**Why deferred:** The first replica runs Linux, and the job can't be tried on a Mac that is the
+primary.
+
+**Resolve when:** a Mac is first set up as a replica. Fix: a launchd job like
+`com.hrfunc.backup.plist`, every 5 minutes, installed only where `~/.hrserv/replica.env` exists.
+
 ## Postgres bridge IP range broadened beyond docker default
 
 **Where:** `docker/postgres/pg_hba.conf`
@@ -247,21 +260,6 @@ X, then disable automatically."
 `find_active_api_key` to filter `WHERE expires_at IS NULL OR expires_at
 > now()`, update mint_key to accept `--expires-at`.
 
-## WAL retention via `wal_keep_size` is not a replication slot
-
-**Where:** `docker/postgres/primary.conf:21` (`wal_keep_size = 1GB`).
-
-**Symptom:** When the test replica or Mac Mini eventually joins after a
-long offline gap, total WAL generated > 1GB → pg_basebackup fails with
-"requested WAL segment has already been removed."
-
-**Why deferred:** No replica exists yet to retain WAL for.
-
-**Resolve when:** Phase 2c step 5 (per `docs/NEW_NODE_SETUP.md`) — create
-a named replication slot via `pg_create_physical_replication_slot()` so
-WAL is retained indefinitely. Monitor `pg_replication_slots.active` to
-catch the inverse risk (disappeared replica + unbounded WAL growth).
-
 ## Shadow latency not logged
 
 **Resolved (moot):** the shadow window closed on 2026-05-14 and hrfunc-web removed
@@ -407,10 +405,7 @@ ifupdown). macOS uses launchd and doesn't have any of those.
 
 **Resolve when:** the reboot drill in `deploy/launchd/README.md` §Verify
 passes twice consecutively on the Mac Mini. Until then the draft is
-UNVALIDATED on real hardware. One more thing is explicitly deferred to
-promotion time (listed in `docs/FAILOVER.md` §"macOS/Colima notes"):
-the `tailscale serve` + pg_hba trade-off documented in
-`deploy/launchd/README.md` §"Postgres over the tailnet on macOS".
+UNVALIDATED on real hardware.
 
 ## cloudflared boot race audit
 

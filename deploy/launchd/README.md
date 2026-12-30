@@ -175,18 +175,11 @@ tailscale serve --bg --tcp 5432 tcp://127.0.0.1:15432
 tailscale serve status
 ```
 
-⚠️ **pg_hba implication (decide deliberately at promotion time):** traffic
-proxied via `tailscale serve` + the Lima port-forward reaches Postgres with a
-Docker-bridge source address, NOT the peer's tailnet IP — so the committed
-`pg_hba.conf` replication rule (`host replication replicator <peer-ip>/32`)
-will not match, and would need to become a Docker-bridge-range rule
-(`172.16.0.0/12`) on this host. The compensating controls are that the host
-bind is loopback-only and `tailscale serve` accepts tailnet traffic only, but
-this IS a weaker in-database restriction than the Linux setup. Alternatives
-(Lima port-forward config, subnet-routing the VM) exist if this trade-off is
-unacceptable — evaluate BEFORE a promotion window, never in a hurry during
-failover. `docs/FAILOVER.md` §"macOS/Colima notes" carries the checklist
-(this pg_hba decision and the always-pair-the-override rule).
+Proxied traffic reaches Postgres from Docker's gateway address, NOT the peer's tailnet IP, so
+the usual `<peer-ip>/32` rule never matches. Run `scripts/configure_pg_hba.sh --docker-range`,
+which allows `172.16.0.0/12`. Postgres then can't tell which tailnet device is connecting. The
+host bind is loopback-only and `tailscale serve` accepts tailnet traffic only, so the tailnet and
+the `replicator` password are what protect it. Full steps: `docs/NEW_NODE_SETUP.md` Step 4.
 
 ## Files
 

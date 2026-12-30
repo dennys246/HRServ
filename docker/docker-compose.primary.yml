@@ -24,7 +24,8 @@ networks:
 
 services:
   postgres:
-    image: postgres:16
+    # One exact version on every node: a replica shares the primary's data files.
+    image: postgres:16.16-trixie
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
