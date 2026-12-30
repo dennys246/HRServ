@@ -11,7 +11,7 @@
 >
 > **If the primary dies today:** stand up a fresh primary with "Path B" in
 > `docs/NEW_NODE_SETUP.md`, mint a new key and set `HRFUNC_API_KEY` on Render. No
-> other database holds the submissions, and backups are not wired
+> other database holds the submissions, and backups are not installed yet
 > (`docs/BACKUP_RESTORE.md`), so try to recover the old data first. On a Mac it is
 > inside Colima's `default` VM: **never run `colima delete`**, which destroys it.
 > As a last resort, the frontend's submission notification emails carry a copy of each
@@ -86,9 +86,9 @@ and prepare these BEFORE a failover window, not during one:
    macOS". Afterwards, expect `pg_stat_replication.client_addr` to show the
    bridge address — that's the proxying, not a bug (adjusts Step 5.6's
    verification and NEW_NODE_SETUP Step 10's expected output).
-4. **Backups.** `scripts/backup.sh` is Linux-only today (`shred`, `/var`
-   paths, cron scheduling). It must be ported before a Mac node is primary —
-   tracked in `docs/FOLLOWUPS.md` §"backup.sh is Linux-only".
+4. **Backups.** The nightly job runs on the primary only, so a failover moves it:
+   set it up on the new primary and stop it on the old one
+   (`docs/BACKUP_RESTORE.md` §Setup).
 
 ## Step 1 — fence the old primary
 

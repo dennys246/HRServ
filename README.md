@@ -19,7 +19,8 @@ performed while jib-jab was down, with the empty-dataset trade-off accepted
 deliberately. jib-jab (Linux) is pending revival and re-seed as the
 streaming replica, which will restore two-node redundancy. External
 monitoring (UptimeRobot → Pushover) watches `/healthz` per-node and in
-production. **Backups are not wired up** ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
+production. **Backups are not running yet**: the job exists but isn't installed
+([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
 
 ## Quick reference
 
@@ -39,7 +40,7 @@ production. **Backups are not wired up** ([docs/BACKUP_RESTORE.md](docs/BACKUP_R
 | Monitoring (wired 2026-07) | [docs/MONITORING.md](docs/MONITORING.md) |
 | Failover | [docs/FAILOVER.md](docs/FAILOVER.md) — read its KNOWN ISSUES banner first |
 | Network debugging | [docs/NETWORK_TROUBLESHOOTING.md](docs/NETWORK_TROUBLESHOOTING.md) |
-| Backup/restore (not yet wired) | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) |
+| Backup/restore (not installed yet) | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) |
 | Shadow validation (historical) | [docs/SHADOW_WINDOW.md](docs/SHADOW_WINDOW.md) |
 | Deferred items | [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md) |
 | Development standards, agent instructions | [AGENTS.md](AGENTS.md) |

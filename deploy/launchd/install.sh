@@ -35,6 +35,18 @@ fi
 OPERATOR_HOME="$(dscl . -read "/Users/$OPERATOR" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
 OPERATOR_HOME="${OPERATOR_HOME:-/Users/$OPERATOR}"
 
+# The nightly backup belongs on the primary only; its settings file marks it.
+if [[ -f "$OPERATOR_HOME/.hrserv/backup.env" ]]; then
+    DAEMONS+=(com.hrfunc.backup)
+    if [[ ! -x /opt/homebrew/bin/age ]]; then
+        echo "ERROR: missing /opt/homebrew/bin/age — brew install age" >&2
+        exit 1
+    fi
+else
+    echo "NOTE: no $OPERATOR_HOME/.hrserv/backup.env, so the nightly backup is not installed."
+    echo "The primary needs it: docs/BACKUP_RESTORE.md"
+fi
+
 # Every docker call addresses HRServ's Colima engine explicitly. The host is
 # shared (AvServ, Reflect, HRServ) and its current Docker context belongs to
 # nobody in particular — HRServ never reads it and never changes it.
@@ -165,6 +177,9 @@ verify (see deploy/launchd/README.md §Verify):
     #   ssh in, then:
     launchctl print system/com.hrfunc.colima | grep -E 'state|last exit'
     tail -20 $HRSERV_DIR/logs/launchd-hrserv.log
+
+The backup job, if installed, needs no reboot. Loading it runs nothing until 03:15:
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.hrfunc.backup.plist
 
 One-time host hygiene if not done yet (README §Host settings):
     sudo pmset -a sleep 0 displaysleep 10 autorestart 1

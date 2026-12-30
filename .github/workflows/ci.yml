@@ -70,5 +70,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y postgresql-client
           psql "$DATABASE_URL" -f migrations/0001_init.sql
 
+      - name: Install backup test tools
+        run: sudo apt-get install -y age rsync
+
       - name: pytest
         run: uv run pytest -v
