@@ -103,21 +103,37 @@ upload. See `docs/MONITORING.md`.
 
 **Resolve when:** next time anyone opens the UptimeRobot dashboard (5 minutes).
 
-## Backups not yet installed (DR exposure)
+## Tailscale SSH can let the primary into its backup peers
 
-**Where:** the current primary, `big-mac-mini`.
+**Where:** both backup peers run Tailscale SSH on port 22 of their tailnet address.
 
-**Symptom:** One node, one disk, no backup job running. Disk failure loses every
-submission stored since 2026-07-15. No other database has them; the frontend's
-notification emails carry a best-effort copy.
+**Symptom:** The write-only backup key limits only the real sshd (port 2222). On port 22,
+Tailscale recognizes the primary as one of the owner's machines and offers a full login once
+someone approves it in a browser; an approval lasts 12 hours by default. Someone who took over
+the primary, and got one approved, could delete the whole backup history on both peers.
 
-**Why deferred:** It shouldn't have been. This was a cutover blocker, and the
-cutovers on 2026-05-14 and 2026-07-15 went ahead without it: the first because the
-legacy site's internet was failing, the second because jib-jab was down.
+**Why deferred:** It needs a compromised primary and a mistaken approval. Neither fix is quick:
+Tailscale's SSH rules can't name a single machine, only users, groups and tags, and turning
+Tailscale SSH off on a peer locks the owner out until their own key works on its real sshd.
 
-**Resolve when:** OVERDUE; do this before other feature work. The script and its launchd
-job exist since 2026-12-29. What remains is the setup in `docs/BACKUP_RESTORE.md` on the
-primary and two peers, a heartbeat monitor, and a passed restore drill.
+**Resolve when:** the peers are next reconfigured, at the latest when they become replicas.
+Either get the owner's key working on port 2222 and run `sudo tailscale set --ssh=false` on each
+peer (check first which other projects log in that way), or tag the primary so the SSH rule no
+longer covers it. Then confirm from the primary that port 22 is refused.
+
+## Nothing limits how much a primary can send to a backup peer
+
+**Where:** `incoming/` on each peer (`docs/BACKUP_RESTORE.md` §Setup, step 2).
+
+**Symptom:** Someone who took over the primary could fill a peer's disk. The peers also run
+other projects, which would go down with it. They could spoil the newest dump too, until the
+peer's hourly job files it away.
+
+**Why deferred:** It needs a compromised primary, and dumps are far smaller than the peers'
+free space.
+
+**Resolve when:** a peer has less than 100 GB free, or the primary starts running anything
+less trusted. Fix sketch: a filesystem quota, or a separate small volume for `incoming/`.
 
 ## Render dashboard config drift
 

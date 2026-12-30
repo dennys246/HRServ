@@ -159,7 +159,7 @@ See `docs/MONITORING.md`. Two habits it can't replace:
 
 1. **Weekly: did submissions land?** Count recent rows in `hrf_submissions`
    (`WHERE uploaded_at > now() - interval '7 days'`).
-2. **Monthly: is there a recent backup, and does it restore?** See
+2. **Monthly: is last night's backup on both peers?** Every quarter, also restore one. See
    `docs/BACKUP_RESTORE.md`.
 
 ## Things that go wrong
@@ -356,8 +356,7 @@ For these, follow the dedicated runbook:
   `dc down && dc up -d` (preserves named volumes).
 - The primary is unreachable / dead → `docs/FAILOVER.md`. Read its status
   banner: with no replica, recovery means standing up a fresh primary.
-- Need to restore from backup → `docs/BACKUP_RESTORE.md` (caveat: not
-  installed yet).
+- Need to restore from backup → `docs/BACKUP_RESTORE.md`.
 
 ## Render-side ops
 
@@ -410,7 +409,7 @@ The hrfunc-web service runs on Render:
 | Postgres data | named volume `hrserv_pg_data_primary` |
 | `.env` (gitignored) | `/opt/hrserv/docker/.env` |
 | Safety dump of the unused legacy DB (hrserv-1) | `/var/backups/legacy-hrfuncdb/` |
-| Production backups (not installed yet) | `~/.hrserv/backups/nightly` on the primary, `~/hrserv-backups/nightly` on each peer |
+| Production backups | `~/.hrserv/backups/nightly` on the primary, `~/hrserv-backups/nightly` on each peer |
 | Cloudflare tunnel UUID | `4af4fd9c-0510-447d-b1a1-ec9704969988` (hrserv-1) |
 | Cloudflare team URL | `maxim-mini.cloudflareaccess.com` |
 | Tailscale IP for hrserv-1 | `100.91.182.4` |

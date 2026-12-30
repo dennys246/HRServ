@@ -4,18 +4,24 @@
 > replica, and a promotion script that works (KNOWN ISSUES below).
 >
 > `big-mac-mini` (macOS, Colima) is the primary. It was stood up fresh, not
-> promoted, so this runbook has never been exercised. `jib-jab` (Linux) is waiting to
-> be revived and re-seeded as the replica. Once it streams, the "macOS/Colima notes"
+> promoted, so this runbook has never been exercised. `jib-jab` (Linux) is up
+> but not yet a replica. Once it is re-seeded and streams, the "macOS/Colima notes"
 > section applies to the PRIMARY side: serving replication from a Mac needs the
 > pg_hba decision in its item 3.
 >
+> **Never point `api.hrfunc.org` at `jib-jab` as it is.** It still runs an old, separate
+> database and reports `"node_role":"primary"`, so it looks healthy, but it holds none of the
+> submissions since the July move.
+>
 > **If the primary dies today:** stand up a fresh primary with "Path B" in
-> `docs/NEW_NODE_SETUP.md`, mint a new key and set `HRFUNC_API_KEY` on Render. No
-> other database holds the submissions, and backups are not installed yet
-> (`docs/BACKUP_RESTORE.md`), so try to recover the old data first. On a Mac it is
-> inside Colima's `default` VM: **never run `colima delete`**, which destroys it.
-> If you have a backup to restore, don't mint a key: follow `docs/BACKUP_RESTORE.md`
-> §"Restore for real" instead.
+> `docs/NEW_NODE_SETUP.md`, steps 1 to 3, and restore the newest nightly backup:
+> `docs/BACKUP_RESTORE.md` §"Restore for real". Don't mint a key; the backup brings back
+> the one Render already has. The new primary has no backups until you set them up (last step
+> there). You need the backup's private key, which is on neither the
+> primary nor the peers.
+>
+> Uploads since 03:15 are not in the backup, so try to recover the old database too. On a
+> Mac it is inside Colima's `default` VM: **never run `colima delete`**, which destroys it.
 > As a last resort, the frontend's submission notification emails carry a copy of each
 > upload's JSON.
 

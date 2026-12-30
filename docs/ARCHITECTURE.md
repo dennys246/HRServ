@@ -102,7 +102,7 @@ but seq-scans.
   No host ports are published for the application. The tunnel connector
   (`cloudflared` container) opens an outbound QUIC connection to Cloudflare
   POPs; ingress traffic rides those connections back.
-- **Tailscale** is the private network for Postgres replication between nodes. On
+- **Tailscale** is the private network between nodes, for nightly backups and Postgres replication. On
   Linux, Postgres binds the node's tailnet IP. On macOS that address doesn't
   exist inside Colima's VM, so Postgres binds loopback and needs
   `tailscale serve` to accept a peer (`deploy/launchd/README.md`).
@@ -150,6 +150,6 @@ See also:
 - `docs/OPERATIONS.md` — day-to-day
 - `docs/KEY_ROTATION.md` — API key lifecycle
 - `docs/FAILOVER.md` — manual failover (read its status banner first)
-- `docs/BACKUP_RESTORE.md` — backups and restore (job not installed yet)
+- `docs/BACKUP_RESTORE.md` — backups and restore
 - `docs/SHADOW_WINDOW.md` — historical: the pre-cutover validation period
 - `docs/FOLLOWUPS.md` — deferred items
