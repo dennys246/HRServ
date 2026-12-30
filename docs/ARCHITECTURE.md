@@ -67,11 +67,13 @@ machine has which role, and whether the replica is running.
 machine identities. After a failover the names stay put even though roles
 swap. Role-specific filenames (`docker-compose.primary.yml`,
 `docker-compose.replica.yml`, `primary.conf`, `replica.conf`) keep numbers
-OUT — they describe what role the file configures, not which physical box.
+OUT — they describe the role a node was set up in, not which physical box.
 
 ## Storage
 
-Postgres 16 in a docker container, named volume `hrserv_pg_data_primary`.
+Postgres 16 in a docker container. The named volume depends on the compose file:
+`hrserv_pg_data_primary` or `hrserv_pg_data_replica`. A promoted replica keeps its file and
+volume; only `NODE_ROLE` in its `docker/.env` changes ([FAILOVER.md](FAILOVER.md)).
 Schema (per `migrations/`):
 
 - `api_keys` — `id TEXT PRIMARY KEY` (this column is what the `mint_key --label X` CLI calls the "label" — same thing, different layer), `key_sha256` (what auth looks up), `key_hash` (unused leftover from before migration 0002; see OPERATIONS), `scopes TEXT[]`, `created_at`, `revoked_at`.

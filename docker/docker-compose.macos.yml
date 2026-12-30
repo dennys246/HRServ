@@ -2,7 +2,7 @@
 #
 #   docker --context colima compose -f docker/docker-compose.replica.yml \
 #                                   -f docker/docker-compose.macos.yml up -d
-#   # or, after this node is promoted to primary:
+#   # or, on a node set up as a primary (not after a promotion, see docs/FAILOVER.md):
 #   docker --context colima compose -f docker/docker-compose.primary.yml \
 #                                   -f docker/docker-compose.macos.yml up -d
 #

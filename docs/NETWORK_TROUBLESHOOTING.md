@@ -39,7 +39,7 @@ sudo fail2ban-client status sshd                         # banned IP list should
 cat /etc/fail2ban/jail.d/ignore-trusted.conf             # ignoreip line present
 
 # HRServ stack?
-docker compose -f /opt/hrserv/docker/docker-compose.primary.yml ps   # all three up (healthy)
+docker ps --filter label=com.docker.compose.project=hrserv   # all three up (healthy)
 curl -fsS https://api.hrfunc.org/healthz                 # 200 OK from anywhere
 ```
 

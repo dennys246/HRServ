@@ -24,35 +24,38 @@ happens. The fix is either (a) write a script that pulls the current
 dashboard config and diffs it against the committed file, or (b) accept the
 file as documentation-only and rename it `cloudflared.example.yml`.
 
-## Compose-file role coupling on failover
+## A Mac node's compose file is a local edit of a tracked script
 
-**Where:** `scripts/promote_replica.sh`, `docker/docker-compose.replica.yml`,
-`deploy/hrserv.service` (hardcodes the primary file), and — as of 2026-07-15 —
-`deploy/launchd/bin/hrserv-up.sh` (`COMPOSE_ROLE_FILE`, defaults to replica).
-A node's role is now encoded in four places; the eventual fix should
-converge them on one source of truth (e.g. a `docker/.role` file or `.env`
-var read by both boot chains and the promote script). Note the macOS flip
-mechanism is "edit a git-tracked script in the working tree" — a later
-`git pull`/checkout can silently revert it and demote the node on next boot.
+**Where:** `COMPOSE_ROLE_FILE` in `deploy/launchd/bin/hrserv-up.sh`.
 
-**Symptom:** After `promote_replica.sh --confirm`, the newly-promoted node is
-running services from `docker-compose.replica.yml` with `NODE_ROLE=primary`.
-Operationally this works (env override is honored), but it's confusing during
-a real incident — the compose file name says "replica" while the role is
-primary.
+**Symptom:** The committed default is the replica file, so a node on the primary file carries
+an uncommitted edit. A pull or checkout can revert it, and the next boot then starts the
+other data volume as a replica. On Linux the same setting is a systemd drop-in outside the
+repository, which git can't touch.
 
-**Why deferred:** Swapping the compose file at promotion time requires
-templating an `.env` and a clean teardown/up cycle, which is more incident
-risk than a confusing-but-functional state. The runbook in
-`docs/FAILOVER.md` step 5 calls out the eventual transition.
+The script's own comment is also wrong: it says to change the file after a promotion, which
+would start the other database. `docs/FAILOVER.md` §"The one rule" is right.
 
-**Resolve when:** writing the post-failover restoration playbook in earnest,
-OR when actual failover automation lands (post-MVP per BOOTSTRAP.md).
+**Why deferred:** Any change to this file, even to a comment, makes the next pull on the
+production Mac stop on its local edit, so it needs its own supervised rollout there.
 
-**Fix sketch:** extend `promote_replica.sh` to additionally `docker compose
--f docker-compose.replica.yml down`, then `up` with `docker-compose.primary.yml`
-after the promotion. Requires keeping the postgres data volume in place
-across the down/up.
+**Resolve when:** the production Mac's boot chain is next changed. Fix: read
+`COMPOSE_ROLE_FILE` from a file outside the working tree, fail when it isn't set, and correct
+the comment.
+
+## /healthz reports the configured role, not the database's
+
+**Where:** `hrserv/routes/health.py`.
+
+**Symptom:** `node_role` comes from `NODE_ROLE`. A node rebuilt as a replica with a leftover
+`NODE_ROLE=primary` in `docker/.env` says `primary` while its database refuses writes, so the
+upload page can show that uploads are accepted when they fail.
+
+**Why deferred:** There is no replica yet, the runbook checks for it (`docs/FAILOVER.md` Step 7),
+and `hrfunc-web` and the uptime monitor depend on this response.
+
+**Resolve when:** before the first replica is seeded. Fix: report a problem when `NODE_ROLE`
+and `pg_is_in_recovery()` disagree.
 
 ## Postgres bridge IP range broadened beyond docker default
 
@@ -461,36 +464,6 @@ to each doc with a one-line description. Cross-link from CLAUDE.md too.
 **Resolved 2026-07-15:** README's Quick reference table refreshed to cover
 every doc (added the launchd README and NETWORK_TROUBLESHOOTING, removed
 stale status annotations) as part of the multi-OS setup docs pass.
-
-## promote_replica.sh cannot actually promote
-
-**Where:** `scripts/promote_replica.sh:92` and `:98`, plus the literal
-`NODE_ROLE:` values in both role compose files.
-
-**Symptom:** Two independent breaks, both platform-agnostic and verified
-against the code: (a) `docker compose exec -T postgres pg_ctl promote`
-executes as root inside the postgres image (no `USER` directive; the
-entrypoint drops privileges only for the server process), and `pg_ctl`
-refuses to run as root — `set -euo pipefail` aborts the script before
-promotion. (b) `NODE_ROLE=primary docker compose ... up -d --no-deps hrserv`
-is a no-op: `docker-compose.replica.yml` hardcodes `NODE_ROLE: replica` as a
-literal, shell env only affects `${...}` interpolation, so compose sees an
-unchanged config and doesn't recreate the container. Net effect of running
-the runbook: Postgres never promotes; even if (a) is fixed by hand, hrserv
-keeps returning 503 on `/upload_json` while `/healthz` stays green — an
-invisible write outage exactly when a failover is in progress.
-
-**Why deferred:** Found 2026-07-15 during the macOS boot-chain review;
-fixing it properly is its own branch (compose files move to
-`NODE_ROLE: ${NODE_ROLE:-replica}`-style interpolation or the script swaps
-role files; `exec -u postgres`; plus tests — the promotion contract
-currently has none, violating the tests-for-promised-behavior rule).
-`docs/FAILOVER.md` carries a KNOWN ISSUES banner pointing here so nobody
-trusts the runbook in the meantime.
-
-**Resolve when:** before a replica starts streaming. (The Mini became primary on
-2026-07-15 as a fresh standup, so this was bypassed, not fixed.) Hard blocker for
-any real failover.
 
 ## replica.conf's primary_conninfo env-expansion comment is false
 

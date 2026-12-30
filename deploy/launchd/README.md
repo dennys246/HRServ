@@ -146,9 +146,10 @@ Run the drill at least twice in a row — the 2026-05-16 class of bug
 ## Troubleshooting
 
 - **Re-run the stack bringup NOW** (disruptive, kills in-flight requests —
-  the `systemctl restart hrserv` analogue). It starts the role named by
+  the `systemctl restart hrserv` analogue). It starts the compose file named by
   `COMPOSE_ROLE_FILE` in `bin/hrserv-up.sh`, so check that first: the committed
-  default is the replica file, and on the primary that refuses every upload.
+  default is the replica file, and on a node set up as a primary that starts the wrong
+  database and refuses every upload.
   `sudo launchctl kickstart -k system/com.hrfunc.hrserv`
 - **colima daemon flapping**: `tail -f /opt/hrserv/logs/launchd-colima.log`.
   A repeating "waiting for tailnet IP" → exit 1 → 30s retry loop means
@@ -185,8 +186,7 @@ this IS a weaker in-database restriction than the Linux setup. Alternatives
 (Lima port-forward config, subnet-routing the VM) exist if this trade-off is
 unacceptable — evaluate BEFORE a promotion window, never in a hurry during
 failover. `docs/FAILOVER.md` §"macOS/Colima notes" carries the checklist
-(this pg_hba decision, the `COMPOSE_ROLE_FILE` flip, the always-pair-the-
-override rule, and moving the backup job).
+(this pg_hba decision and the always-pair-the-override rule).
 
 ## Files
 
@@ -198,9 +198,9 @@ override rule, and moving the backup job).
 - `bin/colima-up.sh` — tailnet wait + `colima start --foreground --activate=false`
 - `bin/hrserv-up.sh` — dockerd wait + clean `compose down && up -d`; role
   compose file is selected by `COMPOSE_ROLE_FILE` at the top of the script.
-  The macOS override pairs with EITHER role file — after a promotion, set
-  `COMPOSE_ROLE_FILE="docker-compose.primary.yml"` and never run a role file
-  on macOS without the override (see `docs/FAILOVER.md` §"macOS/Colima notes")
+  Leave it alone after a promotion: the other file has a different data volume
+  (`docs/FAILOVER.md` §"The one rule"). Never run a role file on macOS without
+  the override
 - `install.sh` — precondition checks (incl. a merged compose-config dry run,
   which also pins compose ≥ 2.24 for `!override`) + render + lint + install
 
