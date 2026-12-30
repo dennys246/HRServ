@@ -23,7 +23,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
 EOSQL
 
 # Apply every migration, in order, as the app owner so it owns the tables/sequences.
-for migration in 0001_init.sql 0002_api_key_sha256.sql; do
+for migration in 0001_init.sql 0002_api_key_sha256.sql 0003_api_key_expires_at.sql; do
     PGPASSWORD="$HRSERV_DB_PASSWORD" psql \
         -v ON_ERROR_STOP=1 \
         --username hrserv \

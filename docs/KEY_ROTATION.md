@@ -30,7 +30,7 @@ No upload window where requests fail.
    ```bash
    cd /opt/hrserv
    dc exec postgres psql -U hrserv -d hrserv -c \
-       "SELECT id, created_at, revoked_at FROM api_keys ORDER BY created_at DESC;"
+       "SELECT id, created_at, revoked_at, expires_at FROM api_keys ORDER BY created_at DESC;"
    ```
 
 2. **Mint a new key** with a new, dated label:
@@ -39,7 +39,6 @@ No upload window where requests fail.
    # Prints the plaintext exactly ONCE. Save it to the password manager
    # immediately, next to the current HRSERV_API_KEY entry.
    ```
-
 3. **Test the new key directly**, before the frontend depends on it:
    ```bash
    # From the repo root, after setting HRSERV_API_KEY to the new plaintext in smoke.env:
@@ -127,11 +126,23 @@ Then paste into Render's env-var field.
 | `len=44` instead of 43 | Trailing newline from paste | Use `printf '%s' | pbcopy` to copy without newline |
 | Render Shell var is unset (empty) | Wrong env-var name (e.g., `HRFUNC_HRSERV_API_KEY`) | Fix the name in Render Environment tab — must be `HRFUNC_API_KEY` exactly |
 | `hrserv-mint-key` fails with UNIQUE violation | Label already exists | Use a different label (e.g., add a date suffix) |
-| Uploads fail with "Invalid API key" after a rotation | Render has the wrong value, or the old key was revoked before Render switched | Fix `HRFUNC_API_KEY`; compare hashes as above |
+| Uploads fail with "Invalid API key" after a rotation | Render has the wrong value, or the old key was revoked or reached its end date before Render switched | Fix `HRFUNC_API_KEY`; compare hashes as above. `SELECT id, revoked_at, expires_at FROM api_keys;` shows which keys still work |
 
-## Future improvement
+## Keys with an end date
 
-The current design has a single frontend key, and the rotation
-ergonomics rely on changing the label on every rotation. Better long-term:
-support multiple active keys with overlapping validity windows via
-`expires_at` column (not currently in schema). Tracked in `FOLLOWUPS.md`.
+`api_keys.expires_at` is when a key stops working by itself; empty means never. A key
+past its end date is refused exactly like a revoked one, with "Invalid API key".
+`hrserv-mint-key --expires-at 2027-06-30T00:00:00+00:00` mints a key that ends then, which
+suits a key handed to someone for a limited time. The row stays in the table either way,
+as the record of who uploaded what.
+
+An end date can also stand in for step 6 when you would rather let the old key run out
+than come back to revoke it. Set it only after step 5 has shown the frontend on the new
+key, because once it passes, a frontend still on the old key fails every upload:
+
+```bash
+dc exec postgres psql -U hrserv -d hrserv -c \
+    "UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE id = '<old label>';"
+```
+
+`SET expires_at = NULL` takes an end date off again.

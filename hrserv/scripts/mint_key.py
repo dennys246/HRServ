@@ -6,6 +6,7 @@ password manager immediately, because it is never recoverable from the database.
 Usage:
     uv run hrserv-mint-key --label flask-frontend
     uv run hrserv-mint-key --label monitor --scope healthz
+    uv run hrserv-mint-key --label visitor --expires-at 2027-06-30T00:00:00+00:00
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from datetime import UTC, datetime
 
 import asyncpg
 
@@ -37,14 +39,32 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         dest="scopes",
         help="Scope to grant; repeatable. Defaults to 'ingest'.",
     )
+    parser.add_argument(
+        "--expires-at",
+        type=_moment,
+        default=None,
+        help="When the key stops working, e.g. 2027-06-30T00:00:00+00:00. Default: never.",
+    )
     return parser.parse_args(argv)
+
+
+def _moment(text: str) -> datetime:
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a date and time: {text!r}") from exc
+    if moment.tzinfo is None:
+        raise argparse.ArgumentTypeError("give a UTC offset, e.g. 2027-06-30T00:00:00+00:00")
+    if moment <= datetime.now(UTC):
+        raise argparse.ArgumentTypeError("is in the past")
+    return moment
 
 
 class LabelAlreadyExistsError(Exception):
     """Raised when --label collides with an existing api_keys.id."""
 
 
-async def _mint(label: str, scopes: list[str]) -> str:
+async def _mint(label: str, scopes: list[str], expires_at: datetime | None = None) -> str:
     """Insert a fresh key and return the plaintext to print.
 
     Raises LabelAlreadyExistsError if the label is taken; the caller exits
@@ -61,6 +81,7 @@ async def _mint(label: str, scopes: list[str]) -> str:
                 label=label,
                 key_sha256=fingerprint_secret(plaintext),
                 scopes=scopes,
+                expires_at=expires_at,
             )
         except asyncpg.UniqueViolationError as e:
             raise LabelAlreadyExistsError(label) from e
@@ -74,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     scopes = args.scopes if args.scopes else ["ingest"]
 
     try:
-        plaintext = asyncio.run(_mint(args.label, scopes))
+        plaintext = asyncio.run(_mint(args.label, scopes, args.expires_at))
     except LabelAlreadyExistsError:
         print(
             f"ERROR: an API key labeled {args.label!r} already exists.\n"
@@ -91,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         f"Copy the secret below into your password manager NOW — it will not be shown again:\n",
         file=sys.stderr,
     )
+    if args.expires_at is not None:
+        print(f"It stops working at {args.expires_at.isoformat()}.\n", file=sys.stderr)
     print(plaintext)
     return 0
 

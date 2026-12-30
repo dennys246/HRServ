@@ -888,3 +888,61 @@ async def test_overlong_stored_filename_returns_400(
     )
     assert r.status_code == 400
     assert "stored_filename is too long" in r.text
+
+
+@pytest.mark.integration
+async def test_upload_is_refused_with_503_when_no_database_connection_comes_free(
+    client_primary: AsyncClient,
+    seeded_key: tuple[str, str],
+    pool: asyncpg.Pool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A burst larger than the pool must be told to retry, not left to hang."""
+    from hrserv import db
+
+    _, secret = seeded_key
+    held = [await pool.acquire() for _ in range(pool.get_max_size())]
+    try:
+        # Bounded by the real limit: two waits must fit well inside the frontend's 10 s.
+        assert 2 * db.ACQUIRE_TIMEOUT_SECONDS <= 5
+        async with asyncio.timeout(db.ACQUIRE_TIMEOUT_SECONDS + 2):
+            refused = await client_primary.post(
+                "/upload_json", headers={"x-api-key": secret}, files=_multipart(b'{"a": 1}')
+            )
+    finally:
+        for conn in held:
+            await pool.release(conn)
+
+    assert refused.status_code == 503
+    assert refused.headers["content-type"].startswith("text/plain")
+    assert refused.text == "Server is busy. Please try again in a minute."
+
+    accepted = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret}, files=_multipart(b'{"a": 1}')
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert await pool.fetchval("SELECT count(*) FROM hrf_submissions") == 1
+
+
+@pytest.mark.integration
+async def test_upload_is_refused_with_503_when_the_pool_fills_between_key_check_and_insert(
+    client_primary: AsyncClient,
+    seeded_key: tuple[str, str],
+    pool: asyncpg.Pool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hrserv import db
+    from hrserv.routes import ingest
+
+    _, secret = seeded_key
+
+    async def busy(*_args: object, **_kwargs: object) -> int:
+        raise db.DatabaseBusyError
+
+    monkeypatch.setattr(ingest, "insert_submission", busy)
+    refused = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret}, files=_multipart(b'{"a": 1}')
+    )
+    assert refused.status_code == 503
+    assert refused.text == "Server is busy. Please try again in a minute."
+    assert await pool.fetchval("SELECT count(*) FROM hrf_submissions") == 0

@@ -80,7 +80,7 @@ Postgres 16 in a docker container. The named volume depends on the compose file:
 volume; only `NODE_ROLE` in its `docker/.env` changes ([FAILOVER.md](FAILOVER.md)).
 Schema (per `migrations/`):
 
-- `api_keys` — `id TEXT PRIMARY KEY` (this column is what the `mint_key --label X` CLI calls the "label" — same thing, different layer), `key_sha256` (what auth looks up), `key_hash` (unused leftover from before migration 0002; see OPERATIONS), `scopes TEXT[]`, `created_at`, `revoked_at`.
+- `api_keys` — `id TEXT PRIMARY KEY` (this column is what the `mint_key --label X` CLI calls the "label" — same thing, different layer), `key_sha256` (what auth looks up), `key_hash` (unused leftover from before migration 0002; see OPERATIONS), `scopes TEXT[]`, `created_at`, `revoked_at`, `expires_at` (optional end date; a key past it is refused like a revoked one).
 - `hrf_submissions` — id (BIGSERIAL), stored_filename (UNIQUE), uploaded_at,
   hot-extracted columns (`submitter_email`, `study`, `doi`),
   `api_key_id` FK, `client_ip` (INET), `size_bytes`, `content_sha256`

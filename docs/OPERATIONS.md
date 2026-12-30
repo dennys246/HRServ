@@ -84,7 +84,7 @@ dc exec hrserv hrserv-mint-key --label <descriptive-label>
 
 ```bash
 dc exec postgres psql -U hrserv -d hrserv -c \
-    "SELECT id, scopes, created_at, revoked_at FROM api_keys ORDER BY created_at DESC;"
+    "SELECT id, scopes, created_at, revoked_at, expires_at FROM api_keys ORDER BY created_at DESC;"
 ```
 
 ### Revoke an API key
@@ -115,6 +115,7 @@ git status --short        # on macOS, note the local role edit in hrserv-up.sh
 grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS: note it
 git pull --ff-only origin main
 grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS: must be the same as before the pull
+ls migrations/            # a new file? apply it now, before the build: see "Re-run a migration"
 dc build hrserv           # only if hrserv/ Python code changed
 dc up -d                  # compose detects changes and recreates only what's needed
 ```
@@ -154,6 +155,12 @@ dc exec postgres psql -U hrserv -d hrserv -f /migrations/000N_whatever.sql
 **Apply the migration before starting code that needs it.** With the new code
 running against the old schema, every upload fails with "Internal server error"
 while `/healthz` stays green.
+
+Migration 0003 (`api_keys.expires_at`) is such a case: the key lookup reads the new
+column, so apply it before deploying the code that came with it. It only adds a column
+that older code ignores, so it can be applied ahead of time, even before the pull. If it
+stops with "canceling statement due to lock timeout", another session is holding
+`api_keys`: close it and run the migration again.
 
 `api_keys.key_hash` is a leftover. Keys minted before migration 0002 stored an
 argon2 hash there; nothing reads it any more. The column stays because a restore
@@ -197,7 +204,8 @@ Work through these before suspecting recent PRs. On 2026-05-15 we lost about
 2. **502 or 1033 with no host change:** suspect the tunnel. Check
    `dc logs --tail 30 cloudflared` for registered connections.
 3. **"Internal server error" from HRServ itself:** check `dc logs hrserv`. Usually
-   Postgres is reachable but a query failed, or the connection pool is exhausted.
+   Postgres is reachable but a query failed. If the log says a column does not exist, new
+   code is running before its migration was applied: see "Re-run a migration".
 
 ### Symptom: hrserv-web upload returns "Internal server error"
 
@@ -377,7 +385,7 @@ dc ps
 ### Symptom: a researcher reports "Upload failed: Invalid API key"
 
 HRServ rejected the frontend's key. Either `HRFUNC_API_KEY` on Render doesn't match
-an active row in `api_keys`, or that row was revoked, or this node has a different
+an active row in `api_keys`, or that row was revoked or is past its `expires_at`, or this node has a different
 database from the one the key was minted in (keys don't carry over to a fresh
 primary). Compare the two with `docs/KEY_ROTATION.md` §"Verifying values match".
 
@@ -467,6 +475,7 @@ The hrfunc-web service runs on Render:
   | 401 or 503 naming Cloudflare Access, plain text | HRServ's own token check: §"Cloudflare Access token check" |
   | 400 | The JSON was rejected; the body says why |
   | 413 | Over 5 MB once the envelope is added |
+  | 503 `Server is busy` | HRServ got no database connection within 2 seconds: more uploads at once than it has connections, or Postgres is not answering (then `/healthz` is 503 too). Nothing was stored; a retry is safe. If it keeps happening with no burst of uploads, look for a stuck query: `dc exec -T postgres psql -U postgres -d hrserv -c "SELECT pid, state, now() - query_start AS running, left(query, 60) FROM pg_stat_activity WHERE datname = 'hrserv';"` |
   | 503 `Node is not the write primary` | The node is running as a replica (see that symptom above) |
   | 302 | Cloudflare Access sent the upload to its login page: the `hrserv-upload` app has no Service Auth policy, or stopped accepting the token |
   | 404 | The tunnel's route for `api.hrfunc.org` doesn't cover `/upload_json` (it must be `^/(healthz\|upload_json)$`) |

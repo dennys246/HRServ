@@ -1,0 +1,28 @@
+# What a node's tunnel ingress rules should look like. NOT read by anything.
+#
+# The connector runs with TUNNEL_TOKEN and takes its whole configuration from
+# the Cloudflare dashboard (Zero Trust, Networks, Tunnels, the node's tunnel,
+# Public Hostname). Editing this file changes nothing; it is here so the
+# dashboard can be checked against it.
+
+ingress:
+  # The production hostname, on the primary's tunnel only. /upload_json is also
+  # behind a Cloudflare Access application (service token); /healthz is public,
+  # for uptime monitoring and the site's status indicator.
+  #
+  # The path must be exactly this regex. An empty path would also publish
+  # everything else the app serves, and `healthz` alone leaves the site looking
+  # healthy while every upload gets a 404 from the tunnel (the state until
+  # 2026-12-29: see docs/MONITORING.md).
+  - hostname: api.hrfunc.org
+    path: ^/(healthz|upload_json)$
+    service: http://hrserv:8000
+
+  # Each node's own hostname, for the per-node uptime monitor. Health only:
+  # uploads never go to a node by name.
+  - hostname: <node>.hrfunc.org
+    path: healthz
+    service: http://hrserv:8000
+
+  # Cloudflare requires a final default rule.
+  - service: http_status:404

@@ -330,3 +330,23 @@ async def test_create_pool_with_retry_raises_after_exhausting_attempts(
         pytest.raises(OSError, match="simulated persistent failure"),
     ):
         await create_pool_with_retry(database_url, retry_delays=(0, 0, 0))
+
+
+@pytest.mark.integration
+async def test_insert_gives_up_when_no_connection_comes_free_and_stores_nothing(
+    pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hrserv import db
+
+    await insert_api_key(pool, label="kA", key_sha256="a" * 64)
+    monkeypatch.setattr(db, "ACQUIRE_TIMEOUT_SECONDS", 0.2)
+    held = [await pool.acquire() for _ in range(pool.get_max_size())]
+    try:
+        with pytest.raises(db.DatabaseBusyError):
+            await insert_submission(pool, _submission("b" * 64, {"a": "1"}))
+        with pytest.raises(db.DatabaseBusyError):
+            await find_active_api_key(pool, "a" * 64)
+    finally:
+        for conn in held:
+            await pool.release(conn)
+    assert await pool.fetchval("SELECT count(*) FROM hrf_submissions") == 0
