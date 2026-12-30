@@ -26,7 +26,8 @@ HRServ is live and holds researchers' submissions.
 - **Check the production Mac's role before restarting its stack, and before and after any git operation there:**
   `grep -q -- --print-role deploy/launchd/bin/hrserv-up.sh && deploy/launchd/bin/hrserv-up.sh --print-role`.
   While that Mac is a node set up as a primary it must print `docker-compose.primary.yml`; if it prints anything else,
-  stop and tell the owner. The other role's file is another database, and the next boot or restart starts whatever is
+  or nothing, stop and tell the owner. Nothing means the script on disk predates the role file: never run it, it
+  ignores its arguments and restarts the stack from the replica file. The other role's file is another database, and the next boot or restart starts whatever is
   named. The role lives in `~/.hrserv/node.env`: never edit or delete it, except while re-seeding the node as a replica.
   Never check out a commit from before `--print-role` existed: that script ignores the file and boots the replica file.
 - **Don't run `scripts/promote_replica.sh --confirm`.** It makes a node accept uploads and can't be undone.

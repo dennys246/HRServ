@@ -13,15 +13,18 @@ fixed-at-root, not deferred.
 **Where:** `deploy/launchd/bin/hrserv-up.sh` and `~/.hrserv/node.env` on big-mac-mini.
 
 **Symptom:** The role moved out of the script into `~/.hrserv/node.env` on 2026-12-30, and
-`--print-role` reads it correctly there. launchd has not yet run the new script at boot, so
+`--print-role` printed the primary file there that day. launchd has not yet run the new script at boot, so
 the boot path itself is unproven.
 
 **Why deferred:** A reboot stops uploads for a few minutes and restarts Colima, which a
 co-tenant on that host also uses. The owner picks the time.
 
 **Resolve when:** the drill in `deploy/launchd/README.md` §"Verify with a deliberate reboot"
-has passed twice and `launchctl print system/com.hrfunc.hrserv | grep 'last exit code'`
-says 0.
+has passed twice in a row. After each reboot, `logs/launchd-hrserv.log` must show a line
+dated after it with `role file: docker-compose.primary.yml`, `launchctl print
+system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` must report
+`"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
+boot under the old script. Then delete this entry.
 
 ## A Mac replica has no replication heartbeat
 

@@ -238,7 +238,8 @@ disk without the right role.
 7. The boot path is only proven by a reboot: run the drill in §Verify when convenient, and
    check `launchctl print system/com.hrfunc.hrserv | grep 'last exit code'` says 0.
 
-Until that drill passes, keep an entry for it in `docs/FOLLOWUPS.md`.
+Until that drill has passed twice in a row, track it in `docs/FOLLOWUPS.md` (add an entry if
+this node has none). This section stays for any Mac still set up the old way.
 
 ## Troubleshooting
 
@@ -246,7 +247,8 @@ Until that drill passes, keep an entry for it in `docs/FOLLOWUPS.md`.
   the `systemctl restart hrserv` analogue). It starts the compose file named in
   `~/.hrserv/node.env`, so check that first with the guarded command in §"This node's
   role": the wrong role file starts another database and refuses every upload. If that
-  command prints nothing, the script is the older one and its role is the edit inside it.
+  command prints nothing, the script is the older one: its role is whatever is inside it,
+  the replica file unless edited. Stop and tell the owner before restarting.
   `sudo launchctl kickstart -k system/com.hrfunc.hrserv`
 - **colima daemon flapping**: `tail -f /opt/hrserv/logs/launchd-colima.log`.
   A repeating "waiting for tailnet IP" → exit 1 → 30s retry loop means
