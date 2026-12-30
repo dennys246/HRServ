@@ -151,9 +151,11 @@ insert_submission holding a connection, request latency spikes and the
 frontend's 10s timeout fires before HRServ responds. Shadow forwards land
 with `primary_status=None`. Divergence guaranteed.
 
+Health checks no longer add to this: `/healthz` shares one cached database
+check, and that check gives up after 3 seconds instead of waiting.
+
 **Why deferred:** Current traffic is researcher uploads (sparse, not bursty).
-Real risk only if HRServ becomes the primary AND a bulk-upload tool ever
-emerges.
+Real risk only if a bulk-upload tool ever emerges.
 
 **Resolve when:** before adding any feature that could generate bursty
 traffic (e.g., a "submit batch of HRFs" UI). Fixes: bump pool max, add

@@ -62,6 +62,17 @@ class Settings(BaseSettings):
 
     log_level: str = Field(default="INFO")
 
+    healthz_cache_seconds: float = Field(
+        default=2.0,
+        ge=0,
+        le=30,
+        description=(
+            "How long /healthz reuses its last database check. Keeps a flood of public "
+            "health checks from occupying the connection pool that uploads need. "
+            "0 checks on every request."
+        ),
+    )
+
     db_pool_min_size: int = Field(default=1, ge=1)
     db_pool_max_size: int = Field(default=8, ge=1)
 

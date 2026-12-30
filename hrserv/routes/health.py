@@ -2,7 +2,7 @@
 
 The frontend polls /healthz to auto-toggle its maintenance banner instead of
 needing a code deploy, so this endpoint must stay cheap and dependency-free
-beyond a single DB ping.
+beyond one DB check. It is public, so the check is shared: see `StandbyCache`.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from hrserv.config import NodeRole
-from hrserv.db import is_standby
 from hrserv.models import HealthResponse
 
 logger = logging.getLogger("hrserv.health")
@@ -37,6 +36,7 @@ async def healthz(request: Request) -> JSONResponse:
     A mismatch means the node started with the wrong role or on the wrong data
     volume, and uploads to it fail either way. It is reported as a replica,
     because monitors and the upload page read "primary" as "accepts uploads".
+    The answer may be a couple of seconds old.
 
     Returns the response directly (not via FastAPI response_model coercion) so
     we can send 503 with the same body shape on failure.
@@ -45,7 +45,7 @@ async def healthz(request: Request) -> JSONResponse:
     settings = request.app.state.settings
 
     role = settings.node_role
-    standby = await is_standby(pool)
+    standby = await request.app.state.db_health.check(pool)
     mismatch = standby is not None and standby != (role == NodeRole.REPLICA)
     if mismatch:
         logger.error(

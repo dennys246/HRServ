@@ -35,7 +35,7 @@ from starlette.requests import ClientDisconnect
 
 from hrserv.auth import authenticate
 from hrserv.config import NodeRole
-from hrserv.db import SubmissionInsert, insert_submission
+from hrserv.db import SubmissionConflictError, SubmissionInsert, insert_submission
 from hrserv.models import HRFSubmissionMeta, IngestResponse
 
 logger = logging.getLogger("hrserv.ingest")
@@ -175,7 +175,7 @@ async def upload_json(request: Request) -> PlainTextResponse | IngestResponse:
         cf_connecting_ip or (request.client.host if request.client else None)
     )
 
-    # Step 8: insert (idempotent on stored_filename).
+    # Step 8: insert. The same bytes under the same name are a retry; other bytes are refused.
     submission = SubmissionInsert(
         stored_filename=stored_filename,
         original_filename=meta.original_filename
@@ -189,7 +189,19 @@ async def upload_json(request: Request) -> PlainTextResponse | IngestResponse:
         content_sha256=content_sha256,
         content=content,
     )
-    submission_id = await insert_submission(pool, submission)
+    try:
+        submission_id = await insert_submission(pool, submission)
+    except SubmissionConflictError as conflict:
+        logger.warning(
+            "Refused upload: stored_filename=%r is already submission id=%d with other content "
+            "(api_key=%s)",
+            stored_filename,
+            conflict.existing_id,
+            matched.id,
+        )
+        return _client_error(
+            409, "A different upload is already stored under this file name. Please submit again."
+        )
 
     logger.info(
         "Ingested submission id=%d stored_filename=%r api_key=%s size=%d",

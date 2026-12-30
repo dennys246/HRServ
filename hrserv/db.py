@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Sequence
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -32,6 +33,15 @@ class APIKeyRecord:
 
     id: str
     scopes: tuple[str, ...]
+
+
+class SubmissionConflictError(Exception):
+    """A different upload is already stored under this stored_filename."""
+
+    def __init__(self, stored_filename: str, existing_id: int) -> None:
+        super().__init__(stored_filename)
+        self.stored_filename = stored_filename
+        self.existing_id = existing_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,17 +163,58 @@ async def close_pool(pool: asyncpg.Pool) -> None:
     await pool.close()
 
 
-async def is_standby(pool: asyncpg.Pool) -> bool | None:
-    """Whether Postgres is a read-only standby, or None if it can't be reached.
+async def is_standby(pool: asyncpg.Pool, *, timeout: float = 3.0) -> bool | None:
+    """Whether Postgres is a read-only standby, or None if it doesn't answer in `timeout` seconds.
 
-    Asked every time, because a promotion changes the answer while we run.
+    A promotion changes the answer while we run, so don't keep it for long.
+
+    One budget covers waiting for a free connection and the query, so a pool that
+    is fully busy, or a database that has stopped answering, reads as unhealthy
+    instead of hanging the caller. Against a database that has gone silent the
+    answer can take up to twice `timeout`: the connection still has to be handed
+    back, and asyncpg bounds that with the timeout given to `acquire`. Without
+    that argument the hand-back waits forever.
     """
     try:
-        async with pool.acquire() as conn:
+        async with asyncio.timeout(timeout), pool.acquire(timeout=timeout) as conn:
             return bool(await conn.fetchval("SELECT pg_is_in_recovery()"))
     except Exception:
-        logger.exception("Database ping failed")
+        logger.exception("Database check failed")
         return None
+
+
+class StandbyCache:
+    """Answers `is_standby` from a recent check instead of a new one each time.
+
+    /healthz is public and unauthenticated. Without this, every request to it took
+    a connection from the same small pool the uploads use, so a flood of health
+    checks could keep uploads waiting. With it, health checks use at most one
+    connection at a time and at most one check per `ttl` seconds, however many
+    arrive. Failures are remembered for the same time, so a database that is down
+    is not hammered either.
+
+    One instance lives on `app.state`. `ttl=0` checks on every call.
+    """
+
+    def __init__(self, ttl: float, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._ttl = ttl
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._checked_at: float | None = None
+        self._standby: bool | None = None
+
+    def _fresh(self) -> bool:
+        return self._checked_at is not None and self._clock() - self._checked_at < self._ttl
+
+    async def check(self, pool: asyncpg.Pool) -> bool | None:
+        if self._fresh():
+            return self._standby
+        async with self._lock:
+            # Whoever held the lock may have just checked on behalf of everyone waiting.
+            if not self._fresh():
+                self._standby = await is_standby(pool)
+                self._checked_at = self._clock()
+            return self._standby
 
 
 async def find_active_api_key(pool: asyncpg.Pool, key_sha256: str) -> APIKeyRecord | None:
@@ -207,8 +258,11 @@ async def insert_api_key(
 async def insert_submission(pool: asyncpg.Pool, sub: SubmissionInsert) -> int:
     """Insert a submission row; return the id.
 
-    Idempotent on stored_filename: if a row already exists, return its id without
-    overwriting content. This makes client retries safe.
+    Sending the same bytes again under the same stored_filename returns the id of
+    the row already there, which makes a retry safe. Different bytes under a name
+    already taken raise SubmissionConflictError and leave the stored row alone:
+    answering with the old id would tell the sender their upload was stored when
+    it was dropped.
     """
     async with pool.acquire() as conn, conn.transaction():
         row = await conn.fetchrow(
@@ -244,7 +298,7 @@ async def insert_submission(pool: asyncpg.Pool, sub: SubmissionInsert) -> int:
             return int(row["id"])
 
         existing = await conn.fetchrow(
-            "SELECT id FROM hrf_submissions WHERE stored_filename = $1",
+            "SELECT id, content_sha256 FROM hrf_submissions WHERE stored_filename = $1",
             sub.stored_filename,
         )
         if existing is None:  # pragma: no cover — possible only under racey deletes
@@ -252,6 +306,8 @@ async def insert_submission(pool: asyncpg.Pool, sub: SubmissionInsert) -> int:
                 f"Submission insert returned no row and no existing row for "
                 f"stored_filename={sub.stored_filename!r}"
             )
+        if existing["content_sha256"] != sub.content_sha256:
+            raise SubmissionConflictError(sub.stored_filename, int(existing["id"]))
         return int(existing["id"])
 
 
