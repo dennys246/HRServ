@@ -65,10 +65,11 @@ jobs:
       - name: Sync deps (incl. dev)
         run: uv sync --frozen --all-extras || uv sync --all-extras
 
-      - name: Apply baseline migration
+      - name: Apply migrations
         run: |
           sudo apt-get update && sudo apt-get install -y postgresql-client
-          psql "$DATABASE_URL" -f migrations/0001_init.sql
+          psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f migrations/0001_init.sql
+          psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f migrations/0002_api_key_sha256.sql
 
       - name: pytest
         run: uv run pytest -v

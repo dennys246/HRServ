@@ -22,9 +22,11 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     CREATE ROLE replicator LOGIN REPLICATION PASSWORD '${REPLICATOR_PASSWORD}';
 EOSQL
 
-# Apply baseline migrations as the app owner so it owns the tables/sequences.
-PGPASSWORD="$HRSERV_DB_PASSWORD" psql \
-    -v ON_ERROR_STOP=1 \
-    --username hrserv \
-    --dbname "$POSTGRES_DB" \
-    -f /migrations/0001_init.sql
+# Apply every migration, in order, as the app owner so it owns the tables/sequences.
+for migration in 0001_init.sql 0002_api_key_sha256.sql; do
+    PGPASSWORD="$HRSERV_DB_PASSWORD" psql \
+        -v ON_ERROR_STOP=1 \
+        --username hrserv \
+        --dbname "$POSTGRES_DB" \
+        -f "/migrations/$migration"
+done

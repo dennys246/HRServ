@@ -1,7 +1,7 @@
 # API key rotation
 
 Procedure for rotating an HRServ API key without breaking uploads. The key
-lives in two places that must agree byte-for-byte: its argon2 hash is a row in
+lives in two places that must agree byte-for-byte: its hash is a row in
 `api_keys` on HRServ, and its plaintext is `HRFUNC_API_KEY` on hrfunc-web's Render
 service. (Before the 2026-05-14 cutover the Render variable was
 `HRFUNC_API_KEY_HRSERV`. That name no longer does anything.)

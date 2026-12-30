@@ -15,8 +15,6 @@ class HRFSubmissionMeta(BaseModel):
     envelope is preserved inside `content`.
     """
 
-    model_config = {"extra": "allow"}
-
     email: str | None = None
     study: str | None = None
     doi: str | None = None

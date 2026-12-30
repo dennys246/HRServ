@@ -125,9 +125,7 @@ async def test_oversize_content_length_returns_413(
     sample_payload_bytes: bytes,
 ) -> None:
     _, secret = seeded_key
-    # Spoof an oversized Content-Length header; the framework's own multipart
-    # parsing will count the real bytes too, but the early Content-Length check
-    # should fire first and short-circuit.
+    # An oversized Content-Length alone is refused, whatever the body holds.
     huge = 10 * 1024 * 1024
     r = await client_primary.post(
         "/upload_json",
@@ -245,9 +243,8 @@ async def test_stored_filename_falls_back_to_multipart_filename(
 async def test_malformed_multipart_returns_plain_text_400(
     client_primary: AsyncClient, seeded_key: tuple[str, str]
 ) -> None:
-    """A multipart upload without a real file is rejected by FastAPI validation;
-    the validation-error exception handler reshapes that to a plain-text 400 so
-    the frontend's flash() shows something human-readable instead of JSON.
+    """A multipart upload without a real file gets a plain-text 400, so the
+    frontend's flash() shows something human-readable instead of JSON.
     """
     _, secret = seeded_key
     body = json.dumps({"just": "an object"}).encode()
@@ -292,12 +289,12 @@ async def test_api_key_without_ingest_scope_returns_401(
     sample_payload_bytes: bytes,
 ) -> None:
     """An otherwise-valid key whose scopes don't include 'ingest' must be rejected."""
-    from hrserv.auth import generate_secret, hash_secret
+    from hrserv.auth import fingerprint_secret, generate_secret
     from hrserv.db import insert_api_key
 
     secret = generate_secret()
     await insert_api_key(
-        pool, label="readonly-key", key_hash=hash_secret(secret), scopes=["readonly"]
+        pool, label="readonly-key", key_sha256=fingerprint_secret(secret), scopes=["readonly"]
     )
 
     r = await client_primary.post(
@@ -361,3 +358,394 @@ async def test_content_persisted_verbatim_with_envelope(
     row = await pool.fetchrow("SELECT content FROM hrf_submissions WHERE id = $1", r.json()["id"])
     assert row is not None
     assert row["content"] == sample_payload
+
+
+# --- Nothing is buffered before the key and the size limit have been checked ---
+
+
+class _CountingBody:
+    """A chunked multipart body that records how much of it the server pulled."""
+
+    boundary = "hrserv-test-boundary"
+
+    def __init__(self, file_bytes: int, chunk: int = 64 * 1024) -> None:
+        self.headers = {"Content-Type": f"multipart/form-data; boundary={self.boundary}"}
+        head = (
+            f'--{self.boundary}\r\nContent-Disposition: form-data; name="jsonFile"; '
+            f'filename="big.json"\r\nContent-Type: application/json\r\n\r\n'
+        ).encode()
+        payload = b'{"blob": "' + b"x" * file_bytes + b'"}'
+        self.body = head + payload + f"\r\n--{self.boundary}--\r\n".encode()
+        self.chunk = chunk
+        self.sent = 0
+
+    async def __aiter__(self) -> Any:
+        for start in range(0, len(self.body), self.chunk):
+            piece = self.body[start : start + self.chunk]
+            self.sent += len(piece)
+            yield piece
+
+
+async def test_wrong_key_with_a_legal_size_body_is_answered_after_the_body_is_received(
+    client_primary: AsyncClient, seeded_key: tuple[str, str]
+) -> None:
+    """Refusing mid-upload can reach the frontend as a proxy error instead of this 401."""
+    body = _CountingBody(file_bytes=1024 * 1024)
+    r = await client_primary.post(
+        "/upload_json",
+        headers={**body.headers, "x-api-key": "not-a-real-secret"},
+        content=body,
+    )
+    assert r.status_code == 401
+    assert "invalid" in r.text.lower()
+    assert body.sent == len(body.body)
+    assert "connection" not in r.headers
+
+
+@pytest.mark.parametrize("key", ["not-a-real-secret", None], ids=["wrong-key", "no-key"])
+async def test_refusal_stops_receiving_an_oversize_body_and_closes(
+    client_primary: AsyncClient,
+    seeded_key: tuple[str, str],
+    settings_primary: Any,
+    key: str | None,
+) -> None:
+    """Without the close, the server would go on receiving whatever the caller sends."""
+    limit = settings_primary.max_upload_bytes
+    body = _CountingBody(file_bytes=4 * limit)
+    headers = {**body.headers, **({"x-api-key": key} if key else {})}
+    r = await client_primary.post("/upload_json", headers=headers, content=body)
+    assert r.status_code == 401
+    assert r.headers["connection"] == "close"
+    assert body.sent <= limit + 64 * 1024 + body.chunk
+
+
+async def test_replica_discards_the_body_before_refusing(
+    client_replica: AsyncClient, seeded_key: tuple[str, str]
+) -> None:
+    body = _CountingBody(file_bytes=1024)
+    r = await client_replica.post("/upload_json", headers=body.headers, content=body)
+    assert r.status_code == 503
+    assert body.sent == len(body.body)
+
+
+async def test_declared_oversize_body_is_refused_without_reading_it(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], settings_primary: Any
+) -> None:
+    _, secret = seeded_key
+    body = _CountingBody(file_bytes=2 * settings_primary.max_upload_bytes)
+    for key in (secret, "not-a-real-secret"):
+        r = await client_primary.post(
+            "/upload_json",
+            headers={**body.headers, "x-api-key": key, "Content-Length": str(len(body.body))},
+            content=body,
+        )
+        assert r.status_code == (413 if key == secret else 401)
+        assert r.headers["connection"] == "close"
+    assert body.sent == 0
+
+
+async def test_invalid_content_length_returns_400(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], sample_payload_bytes: bytes
+) -> None:
+    _, secret = seeded_key
+    r = await client_primary.post(
+        "/upload_json",
+        headers={"x-api-key": secret, "Content-Length": "lots"},
+        files=_multipart(sample_payload_bytes),
+    )
+    assert r.status_code == 400
+    assert "content-length" in r.text.lower()
+
+
+async def test_caller_hanging_up_mid_upload_is_not_a_server_error(
+    settings_primary: Any, pool: asyncpg.Pool, seeded_key: tuple[str, str]
+) -> None:
+    from hrserv.main import create_app
+
+    _, secret = seeded_key
+    app = create_app(settings=settings_primary)
+    app.state.pool = pool
+    app.state.settings = settings_primary
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/upload_json",
+        "raw_path": b"/upload_json",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"x-api-key", secret.encode()),
+            (b"content-type", b"multipart/form-data; boundary=b"),
+        ],
+        "client": ("127.0.0.1", 1),
+        "server": ("test", 80),
+    }
+    events: list[dict[str, Any]] = [
+        {"type": "http.request", "body": b"--b\r\n", "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return events.pop(0)
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)
+    assert sent[0]["status"] == 400
+
+
+async def test_oversize_body_without_content_length_stops_being_read_at_the_limit(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], settings_primary: Any
+) -> None:
+    """A chunked upload declares no size, so only counting what arrives can stop it."""
+    _, secret = seeded_key
+    limit = settings_primary.max_upload_bytes
+    body = _CountingBody(file_bytes=4 * limit)
+    r = await client_primary.post(
+        "/upload_json", headers={**body.headers, "x-api-key": secret}, content=body
+    )
+    assert r.status_code == 413
+    assert r.headers["connection"] == "close"
+    assert "content-length" not in {k.lower() for k in r.request.headers}
+    assert body.sent <= limit + 64 * 1024 + body.chunk
+    assert body.sent < len(body.body)
+
+
+async def test_file_of_exactly_the_limit_is_accepted(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], settings_primary: Any
+) -> None:
+    """The limit is on the JSON file; the multipart wrapping must not eat into it."""
+    _, secret = seeded_key
+    limit = settings_primary.max_upload_bytes
+    frame = len(b'{"blob": ""}')
+    body = b'{"blob": "' + b"x" * (limit - frame) + b'"}'
+    assert len(body) == limit
+    r = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret}, files=_multipart(body)
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client_primary.post(
+        "/upload_json",
+        headers={"x-api-key": secret},
+        files=_multipart(body[:-2] + b'x"}', filename="one-byte-over.json"),
+    )
+    assert r.status_code == 413
+
+
+async def test_non_multipart_body_returns_plain_text_400(
+    client_primary: AsyncClient, seeded_key: tuple[str, str]
+) -> None:
+    _, secret = seeded_key
+    r = await client_primary.post(
+        "/upload_json",
+        headers={"x-api-key": secret, "Content-Type": "application/json"},
+        content=b'{"a": 1}',
+    )
+    assert r.status_code == 400
+    assert r.headers["content-type"].startswith("text/plain")
+    assert "jsonFile" in r.text
+
+
+_PART = b'Content-Disposition: form-data; name="jsonFile"; filename="a.json"\r\n\r\n{}'
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body"),
+    [
+        ("multipart/form-data", b"no boundary anywhere"),
+        ("multipart/form-data; boundary=bnd", b"garbage"),
+        ("multipart/form-data; boundary=bnd", b"--other\r\n" + _PART + b"\r\n--other--\r\n"),
+        ("multipart/form-data; boundary=bnd", b"--bnd\r\nContent Disposition: x\r\n\r\n{}"),
+        ("multipart/form-data; boundary=bnd", b"--bnd\n" + _PART.replace(b"\r\n", b"\n")),
+        ("multipart/form-data; boundary=", b"--\r\n" + _PART),
+        ('multipart/form-data; boundary="', b"--\r\n" + _PART),
+    ],
+    ids=["no-boundary", "garbage", "other-boundary", "bad-header", "lf-only", "empty", "quote"],
+)
+async def test_broken_multipart_returns_plain_text_400(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], content_type: str, body: bytes
+) -> None:
+    _, secret = seeded_key
+    r = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret, "Content-Type": content_type}, content=body
+    )
+    assert r.status_code == 400, r.text
+    assert r.headers["content-type"].startswith("text/plain")
+    assert r.text.startswith("Malformed request")
+
+
+async def test_second_file_in_the_upload_returns_400(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], sample_payload_bytes: bytes
+) -> None:
+    _, secret = seeded_key
+    r = await client_primary.post(
+        "/upload_json",
+        headers={"x-api-key": secret},
+        files=[
+            ("jsonFile", ("a.json", sample_payload_bytes, "application/json")),
+            ("extra", ("b.json", b"{}", "application/json")),
+        ],
+    )
+    assert r.status_code == 400
+    assert r.text.startswith("Malformed request")
+
+
+def _raw_upload(filename_param: bytes, payload: bytes) -> tuple[dict[str, str], bytes]:
+    """A multipart body whose filename parameter is written byte for byte."""
+    body = (
+        b'--bnd\r\nContent-Disposition: form-data; name="jsonFile"; '
+        + filename_param
+        + b"\r\nContent-Type: application/json\r\n\r\n"
+        + payload
+        + b"\r\n--bnd--\r\n"
+    )
+    return {"Content-Type": "multipart/form-data; boundary=bnd"}, body
+
+
+@pytest.mark.parametrize(
+    "filename_param",
+    [b'filename="a\x00b.json"', b"filename*=utf-8''a%00b.json", b'filename="' + b"n" * 600 + b'"'],
+    ids=["nul", "encoded-nul", "600-chars"],
+)
+async def test_unstorable_multipart_filename_is_left_out_not_a_500(
+    client_primary: AsyncClient,
+    seeded_key: tuple[str, str],
+    pool: asyncpg.Pool,
+    filename_param: bytes,
+) -> None:
+    """The envelope names the file; a bad multipart filename is only the spare copy."""
+    _, secret = seeded_key
+    headers, body = _raw_upload(
+        filename_param, b'{"_hrf_submission": {"stored_filename": "kept.json"}}'
+    )
+    r = await client_primary.post(
+        "/upload_json", headers={**headers, "x-api-key": secret}, content=body
+    )
+    assert r.status_code == 200, r.text
+    row = await pool.fetchrow("SELECT * FROM hrf_submissions WHERE id = $1", r.json()["id"])
+    assert row is not None
+    assert row["stored_filename"] == "kept.json"
+    assert row["original_filename"] is None
+
+
+async def test_unstorable_filename_with_nothing_else_to_use_returns_400(
+    client_primary: AsyncClient, seeded_key: tuple[str, str]
+) -> None:
+    _, secret = seeded_key
+    headers, body = _raw_upload(b"filename*=utf-8''a%00b.json", b'{"data": 1}')
+    r = await client_primary.post(
+        "/upload_json", headers={**headers, "x-api-key": secret}, content=body
+    )
+    assert r.status_code == 400, r.text
+    assert "file name" in r.text.lower()
+
+
+# --- Inputs that used to reach Postgres and come back as a 500 ---
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"v": 1e999}', "too large"),
+        (b'{"v": -1e999}', "too large"),
+        (b'{"v": "a\\u0000b"}', "NUL"),
+        (b'{"a\\u0000b": 1}', "NUL"),
+        (b'[[{"deep": ["\\u0000"]}]]', "NUL"),
+        (b'{"v": "\\ud800"}', "surrogate"),
+        (b"[" * 100_000 + b"]" * 100_000, "nested too deeply"),
+        (b'{"v": ' + b"9" * 5000 + b"}", "JSON parse error"),
+    ],
+    ids=["1e999", "-1e999", "nul-value", "nul-key", "nul-nested", "surrogate", "deep", "long-int"],
+)
+async def test_unstorable_json_returns_400_not_500(
+    client_primary: AsyncClient,
+    seeded_key: tuple[str, str],
+    pool: asyncpg.Pool,
+    body: bytes,
+    expected: str,
+) -> None:
+    _, secret = seeded_key
+    r = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret}, files=_multipart(body)
+    )
+    assert r.status_code == 400, r.text
+    assert r.headers["content-type"].startswith("text/plain")
+    assert expected.lower() in r.text.lower()
+    assert await pool.fetchval("SELECT count(*) FROM hrf_submissions") == 0
+
+
+async def test_escapes_that_only_look_unstorable_are_stored(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], pool: asyncpg.Pool
+) -> None:
+    """A literal backslash-u-0000 and a properly paired surrogate are ordinary text."""
+    _, secret = seeded_key
+    body = b'{"literal": "\\\\u0000", "emoji": "\\ud83d\\ude00"}'
+    r = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret}, files=_multipart(body)
+    )
+    assert r.status_code == 200, r.text
+    content = await pool.fetchval(
+        "SELECT content FROM hrf_submissions WHERE id = $1", r.json()["id"]
+    )
+    assert content == {"literal": "\\u0000", "emoji": "\U0001f600"}
+
+
+async def test_envelope_fields_of_the_wrong_type_do_not_cost_the_upload(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], pool: asyncpg.Pool
+) -> None:
+    """A frontend bug in the envelope must not lose the researcher's data."""
+    _, secret = seeded_key
+    envelope = {"email": 123, "study": ["a"], "doi": {"x": 1}, "stored_filename": 7}
+    payload = {"_hrf_submission": envelope, "data": [1]}
+    r = await client_primary.post(
+        "/upload_json",
+        headers={"x-api-key": secret},
+        files=_multipart(json.dumps(payload).encode(), filename="fallback.json"),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["stored_filename"] == "fallback.json"
+    row = await pool.fetchrow("SELECT * FROM hrf_submissions WHERE id = $1", r.json()["id"])
+    assert row is not None
+    assert (row["submitter_email"], row["study"], row["doi"]) == (None, None, None)
+    assert row["content"]["_hrf_submission"] == envelope
+
+
+async def test_overlong_envelope_fields_are_left_out_of_their_columns(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], pool: asyncpg.Pool
+) -> None:
+    """Postgres cannot index a value this long; the insert used to fail."""
+    _, secret = seeded_key
+    import secrets as _secrets
+
+    long_text = _secrets.token_hex(4000)  # random, so it does not compress under the limit
+    payload = {"_hrf_submission": {"study": long_text, "email": long_text, "doi": "10.1/ok"}}
+    r = await client_primary.post(
+        "/upload_json",
+        headers={"x-api-key": secret},
+        files=_multipart(json.dumps(payload).encode()),
+    )
+    assert r.status_code == 200, r.text
+    row = await pool.fetchrow("SELECT * FROM hrf_submissions WHERE id = $1", r.json()["id"])
+    assert row is not None
+    assert (row["submitter_email"], row["study"], row["doi"]) == (None, None, "10.1/ok")
+    assert row["content"]["_hrf_submission"]["study"] == long_text
+
+
+async def test_overlong_stored_filename_returns_400(
+    client_primary: AsyncClient, seeded_key: tuple[str, str]
+) -> None:
+    _, secret = seeded_key
+    payload = {"_hrf_submission": {"stored_filename": "n" * 256 + ".json"}}
+    r = await client_primary.post(
+        "/upload_json",
+        headers={"x-api-key": secret},
+        files=_multipart(json.dumps(payload).encode()),
+    )
+    assert r.status_code == 400
+    assert "stored_filename is too long" in r.text

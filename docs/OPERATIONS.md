@@ -77,7 +77,7 @@ See `docs/KEY_ROTATION.md` for the full procedure. Quick version:
 ```bash
 dc exec hrserv hrserv-mint-key --label <descriptive-label>
 # Captures plaintext to stdout EXACTLY ONCE. Save to password manager
-# immediately. The argon2 hash lands in api_keys.
+# immediately. Its SHA-256 lands in api_keys.
 ```
 
 ### List active API keys
@@ -139,6 +139,15 @@ cd /opt/hrserv
 git pull --ff-only origin main
 dc exec postgres psql -U hrserv -d hrserv -f /migrations/000N_whatever.sql
 ```
+
+**Apply the migration before starting code that needs it.** With the new code
+running against the old schema, every upload fails with "Internal server error"
+while `/healthz` stays green.
+
+Migration `0002_api_key_sha256.sql` in particular: after applying it, the
+existing key keeps working and is upgraded on its first upload. Rolling the code
+back is safe only until a key is minted by the new code; such a key has no
+argon2 hash, which the old code cannot handle.
 
 Future-Denny note: this assumes the migration is idempotent (uses
 `IF NOT EXISTS`, etc.). When we add a real schema-migration framework
