@@ -119,6 +119,11 @@ dc build hrserv           # only if hrserv/ Python code changed
 dc up -d                  # compose detects changes and recreates only what's needed
 ```
 
+A new Postgres version in the role file is a config change too: `dc up -d` then restarts the
+database, and uploads fail for some seconds. Read its release notes first, and update a replica
+before its primary. Run `dc pull postgres` straight after `git pull`: a reboot in between would
+otherwise keep the node down until the download finishes.
+
 If the new code needs a value in `docker/.env` that the node doesn't have yet, add it before
 `dc up -d`: the old container is replaced either way, and `hrserv` won't start without it. The
 first such release is the Access token check, which needs `CF_ACCESS_TEAM_DOMAIN` and
@@ -479,8 +484,8 @@ The hrfunc-web service runs on Render:
 - **Don't revoke the frontend's `api_keys` row** without rotating
   `HRFUNC_API_KEY` on Render first. See `docs/KEY_ROTATION.md`.
 - **Don't directly edit `pg_hba.conf` for replication peer changes** —
-  use `scripts/configure_pg_hba.sh <new-ip>` which handles
-  re-substitution. Never commit the result: this repo is public.
+  use `scripts/configure_pg_hba.sh <new-ip>` (on a macOS primary `--docker-range`: a
+  tailnet IP there locks the replica out). Never commit the result: this repo is public.
 - **Don't change passwords in `docker/.env` after Postgres first boot**
   without also running `ALTER ROLE` inside psql. Postgres bakes the
   passwords into role definitions during initdb.

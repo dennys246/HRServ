@@ -2,8 +2,8 @@
 
 What to monitor, recommended tools, alerting thresholds. The external
 `/healthz` monitors (UptimeRobot, alerting through Pushover) were set up
-alongside the July 2026 move; the README has the current status. Everything under
-"Beyond uptime" is still manual.
+alongside the July 2026 move; the README has the current status. Under "Beyond
+uptime", only the replica heartbeat is automatic.
 
 ## The single most important monitor
 
@@ -150,7 +150,9 @@ dc exec postgres psql -U postgres -d hrserv -c \
      FROM pg_stat_replication;"
 ```
 
-Alert: `lag_bytes > 100 MB` for more than 5 minutes, OR `state != 'streaming'`.
+The alert for this is a heartbeat: `scripts/check_replica.sh` runs on the replica every 5
+minutes and reports only while it is connected and applying what it receives, so silence means
+that replication stopped or the replica is down. Setup: `docs/NEW_NODE_SETUP.md` Step 10.
 
 ### Tailscale connectivity
 
@@ -236,7 +238,7 @@ Until you've run the system for a while and have a sense of normal:
 | Tunnel "Inactive" in Cloudflare dashboard | 5 min | SEV2 |
 | `hrf_submissions` no new rows | 7+ days during active period | SEV3 — investigate during normal hours |
 | Disk on the primary < 5GB free | once | SEV2 |
-| Replication lag > 1GB | 5+ min | SEV2 |
+| Replica heartbeat missing | 15+ min | SEV2 |
 
 Adjust as you learn what "normal" looks like.
 

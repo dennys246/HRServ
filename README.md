@@ -88,7 +88,7 @@ hrserv/
     scripts/mint_key.py    `hrserv-mint-key` console script
   migrations/              0001 baseline schema, 0002 API key SHA-256
   docker/                  Dockerfile, compose (primary/replica/test), postgres configs
-  scripts/                 backup.sh, backup_archive.sh, promote_replica.sh, mint_key.py (thin wrapper)
+  scripts/                 backup.sh, backup_archive.sh, promote_replica.sh, check_replica.sh, mint_key.py (thin wrapper)
   docs/                    ARCHITECTURE, OPERATIONS, NEW_NODE_SETUP, KEY_ROTATION,
                            SHADOW_WINDOW, MONITORING, PHASE_2A_HRSERV1_SETUP,
                            FAILOVER, BACKUP_RESTORE, FOLLOWUPS

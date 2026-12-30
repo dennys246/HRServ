@@ -70,17 +70,9 @@ last moments before a crash may exist only on the old primary. Keep its disk.
 2. **Leave `COMPOSE_ROLE_FILE` and the `dc` alias alone.** In `deploy/launchd/bin/hrserv-up.sh`
    it names this node's compose file, and so its data volume. Promotion does not change it.
    Ignore the comment in that script that says otherwise (`docs/FOLLOWUPS.md`).
-3. **Serving replication to a peer requires `tailscale serve` + a pg_hba
-   decision.** Postgres binds loopback on macOS; expose 5432 tailnet-only
-   with `tailscale serve --bg --tcp 5432 tcp://127.0.0.1:15432` (the host
-   bind is 15432 on macOS; peers still dial tailnet port 5432). Proxied
-   connections reach Postgres with a Docker-bridge source address, NOT the
-   peer's tailnet IP: the `<peer-ip>/32` replication rule never matches, and
-   `scripts/configure_pg_hba.sh` cannot express the `172.16.0.0/12` rule
-   you'd need (it validates bare IPv4s and appends `/32`). Trade-offs and
-   alternatives: `deploy/launchd/README.md` §"Postgres over the tailnet on
-   macOS". Afterwards, expect `pg_stat_replication.client_addr` to show the
-   bridge address. This is needed for Step 7, not for the promotion itself.
+3. **Serving replication to a peer** needs `tailscale serve` and a rule for Docker's address
+   range: `docs/NEW_NODE_SETUP.md` Step 4 has the commands. This is needed for Step 7, not for
+   the promotion itself.
 
 ## Step 1: fence the old primary
 
@@ -172,6 +164,9 @@ The backup runs on the primary only, so the new primary has none yet: follow
 `docs/BACKUP_RESTORE.md` §"After a failover". An old primary that keeps backing up can hide
 that the new one isn't.
 
+Also remove the `check_replica.sh` line from the new primary's crontab, and pause its heartbeat
+until Step 7 gives you a replica again.
+
 ## Step 7: rebuild the old primary as a replica
 
 Its database has split from the new primary's and can't rejoin. First check it for uploads
@@ -181,6 +176,8 @@ that never reached the new primary, and take a dump of it. Then:
    survive a promotion, even if the names were used before: `docs/NEW_NODE_SETUP.md` Steps 4
    and 5. If the new primary is a Mac, note 3 above comes first.
 2. **On the old primary,** with its stack still down, set it up as a replica:
+   - If it is a Mac that served a replica, stop offering its database:
+     `tailscale serve --tcp=5432 off` and `./scripts/configure_pg_hba.sh 127.0.0.1`.
    - `docker/.env`: delete any `NODE_ROLE` line, and set `PRIMARY_TAILSCALE_IP` to the new
      primary. **A leftover `NODE_ROLE=primary` makes a replica claim to be the primary.**
    - Its boot chain and `dc` alias: `docker-compose.replica.yml`. On Linux that is the drop-in
