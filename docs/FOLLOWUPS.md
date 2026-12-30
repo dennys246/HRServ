@@ -126,21 +126,19 @@ upload. See `docs/MONITORING.md`.
 
 **Resolve when:** next time anyone opens the UptimeRobot dashboard (5 minutes).
 
-## Backups not yet installed (DR exposure)
+## Nothing limits how much a primary can send to a backup peer
 
-**Where:** the current primary, `big-mac-mini`.
+**Where:** `incoming/` on each peer (`docs/BACKUP_RESTORE.md` §Setup, step 2).
 
-**Symptom:** One node, one disk, no backup job running. Disk failure loses every
-submission stored since 2026-07-15. No other database has them; the frontend's
-notification emails carry a best-effort copy.
+**Symptom:** Someone who took over the primary could fill a peer's disk. The peers also run
+other projects, which would go down with it. They could spoil the newest dump too, until the
+peer's hourly job files it away. Older dumps are out of reach.
 
-**Why deferred:** It shouldn't have been. This was a cutover blocker, and the
-cutovers on 2026-05-14 and 2026-07-15 went ahead without it: the first because the
-legacy site's internet was failing, the second because jib-jab was down.
+**Why deferred:** It needs a compromised primary, and dumps are far smaller than the peers'
+free space.
 
-**Resolve when:** OVERDUE; do this before other feature work. The script and its launchd
-job exist since 2026-12-29. What remains is the setup in `docs/BACKUP_RESTORE.md` on the
-primary and two peers, a heartbeat monitor, and a passed restore drill.
+**Resolve when:** a peer has less than 100 GB free, or the primary starts running anything
+less trusted. Fix sketch: a filesystem quota, or a separate small volume for `incoming/`.
 
 ## Render dashboard config drift
 

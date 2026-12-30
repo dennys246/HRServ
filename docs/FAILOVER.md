@@ -10,12 +10,13 @@
 > pg_hba decision in its item 3.
 >
 > **If the primary dies today:** stand up a fresh primary with "Path B" in
-> `docs/NEW_NODE_SETUP.md`, mint a new key and set `HRFUNC_API_KEY` on Render. No
-> other database holds the submissions, and backups are not installed yet
-> (`docs/BACKUP_RESTORE.md`), so try to recover the old data first. On a Mac it is
-> inside Colima's `default` VM: **never run `colima delete`**, which destroys it.
-> If you have a backup to restore, don't mint a key: follow `docs/BACKUP_RESTORE.md`
-> §"Restore for real" instead.
+> `docs/NEW_NODE_SETUP.md`, steps 1 to 3, and restore the newest nightly backup:
+> `docs/BACKUP_RESTORE.md` §"Restore for real". Don't mint a key; the backup brings back
+> the one Render already has. You need the backup's private key, which is on neither the
+> primary nor the peers.
+>
+> Uploads since 03:15 are not in the backup, so try to recover the old database too. On a
+> Mac it is inside Colima's `default` VM: **never run `colima delete`**, which destroys it.
 > As a last resort, the frontend's submission notification emails carry a copy of each
 > upload's JSON.
 

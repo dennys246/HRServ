@@ -1,12 +1,8 @@
 # HRServ backup and restore runbook
 
-> **STATUS (2026-12-29): the job is written and tested, but NOT INSTALLED on the
-> primary.** Until the setup below is done and a drill is logged, losing the
-> primary's disk loses the only database holding the submissions. hrfunc-web also
-> emails each one, with the full JSON attached, but that is best-effort: a last
-> resort, not a backup.
->
-> When the first drill passes, replace this banner with its date.
+> **STATUS: running since 2026-12-30** on `big-mac-mini`, with a nearby peer and `jib-jab`
+> as the off-site peer. The first restore drill passed the same day
+> ([drill-log.md](drill-log.md)); the next is due by 2027-03-30.
 
 Every night the primary writes one encrypted dump and copies it to each peer:
 
@@ -68,6 +64,18 @@ deleting or shell. Someone who took over the primary could spoil the latest dump
 ones, but not touch the history. Don't add `-no-overwrite`: it makes the checksum comparison
 skip existing files, so a damaged copy would pass.
 
+**If the peer runs Tailscale SSH** (`tailscale debug prefs | grep RunSSH`), the line above
+does nothing on port 22: Tailscale answers there itself, ignores `authorized_keys`, and may
+wait for someone to approve the login in a browser. Have the real sshd listen on a second
+port as well:
+
+```bash
+printf 'Port 22\nPort 2222\n' | sudo tee /etc/ssh/sshd_config.d/hrserv-backup.conf
+sudo sshd -t && sudo systemctl restart ssh        # Debian
+# Ubuntu starts sshd from a socket, so instead of the restart:
+sudo systemctl daemon-reload && sudo systemctl restart ssh.socket
+```
+
 In the operator's crontab (`crontab -e`), move the dumps and prune old ones every hour.
 It keeps 365 days, and always the newest 30 whatever their age:
 
@@ -83,16 +91,28 @@ ssh-keygen -t ed25519 -N '' -C hrserv-backup -f ~/.ssh/hrserv_backup
 ```
 
 The key has no passphrase because nobody is there at 03:15; the peers' `rrsync` line is
-what limits it. Put its `.pub` in the line above, then accept each peer's host key
-once by hand: `ssh -i ~/.ssh/hrserv_backup <peer>`. The connection itself is refused; that is
-expected.
+what limits it. Put its `.pub` in the line above, then name each peer in `~/.ssh/config`. Use
+the Tailscale address, because Homebrew's Tailscale doesn't resolve machine names:
+
+```
+Host backup-near
+    HostName <peer's Tailscale address>
+    Port 2222
+    IdentityFile ~/.ssh/hrserv_backup
+    IdentitiesOnly yes
+```
+
+Check each one **before the first backup**: `ssh backup-near hostname`. Accept the host key
+after comparing it with the peer's. The answer must be
+`rrsync error: SSH_ORIGINAL_COMMAND does not run rsync`. If it prints a hostname or hangs, the
+restriction isn't in force: see the Tailscale SSH note above.
 
 Create `~/.hrserv/backup.env` with mode 600:
 
 ```bash
 AGE_RECIPIENTS="age1..."
 # "/" is the folder named in the peer's rrsync line. End each one with a slash.
-BACKUP_PEERS="<nearby-peer>:/ <off-site-peer>:/"
+BACKUP_PEERS="backup-near:/ backup-offsite:/"
 BACKUP_SSH_KEY="$HOME/.ssh/hrserv_backup"
 BACKUP_PING_URL="https://..."          # docs/MONITORING.md, "Backup heartbeat"
 ```
@@ -101,7 +121,8 @@ Run it once by hand and read the output: `/opt/hrserv/scripts/backup.sh`. Then s
 
 - **macOS:** `sudo /opt/hrserv/deploy/launchd/install.sh`, then
   `sudo launchctl bootstrap system /Library/LaunchDaemons/com.hrfunc.backup.plist`. Loading it
-  starts nothing until 03:15. Log: `/opt/hrserv/logs/launchd-backup.log`.
+  starts nothing until 03:15. To prove it works from launchd too, run it once with
+  `sudo launchctl kickstart system/com.hrfunc.backup`. Log: `/opt/hrserv/logs/launchd-backup.log`.
 - **Linux:** in the operator's crontab. The log must be somewhere the operator can write:
   if cron can't open it, the job never starts and says nothing.
   ```
@@ -133,6 +154,7 @@ machine that has the private key: neither the primary nor a peer.
 
 ```bash
 mkdir -m 700 drill && cd drill
+# As your normal login on the peer. A dump stays in incoming/ for its first hour or two.
 scp <off-site-peer>:hrserv-backups/nightly/<newest file> latest.dump.age
 age -d -i <path to the private key> -o latest.dump latest.dump.age
 
@@ -163,7 +185,7 @@ docker rm -f pg-restore-drill
 cd .. && rm -r drill
 ```
 
-Record the date and result in `docs/drill-log.md` (create it the first time).
+Record the date and result in [drill-log.md](drill-log.md).
 
 ## Restore for real
 
@@ -179,8 +201,10 @@ First keep whatever is left of the damaged database, if you can still reach it.
    dc exec -T postgres pg_restore -U postgres -d hrserv \
        --clean --if-exists --exit-on-error --single-transaction < latest.dump
    ```
-4. `dc start hrserv`, check `/healthz`, and send one test upload.
-5. Delete the decrypted dump.
+4. Apply every migration newer than the dump, in order: the restore put the tables back as they
+   were that night. `dc exec -T postgres psql -U hrserv -d hrserv -v ON_ERROR_STOP=1 < migrations/<file>.sql`
+5. `dc start hrserv`, check `/healthz`, and send one test upload.
+6. Delete the decrypted dump.
 
 If the old key may have leaked, rotate it now, after the restore (`docs/KEY_ROTATION.md`).
 Submissions made after the dump are only in the notification emails.
