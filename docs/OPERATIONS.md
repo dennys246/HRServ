@@ -462,7 +462,9 @@ For these, follow the dedicated runbook:
 The hrfunc-web service runs on Render:
 
 - **Logs** → `upload forwarded OK` for each success; `backend rejected upload` (with
-  status and body) or `upload forward failed` for failures.
+  status and body) or `upload forward failed` for failures. `upload forward timed out,
+  trying once more` means HRServ gave no answer within 10 seconds and the same upload was
+  sent again; HRServ may then log that `stored_filename` twice with one id.
 - **Environment** → `HRFUNC_UPLOAD_URL`, `HRFUNC_API_KEY`, `HRFUNC_ACCESS_CLIENT_ID`,
   `HRFUNC_ACCESS_CLIENT_SECRET`, plus `SECRET_KEY` and `SMTP_*`.
 
@@ -474,7 +476,7 @@ The hrfunc-web service runs on Render:
   | 401 or 403 from Cloudflare | Access refused the service token; check `HRFUNC_ACCESS_*` |
   | 401 or 503 naming Cloudflare Access, plain text | HRServ's own token check: §"Cloudflare Access token check" |
   | 400 | The JSON was rejected; the body says why |
-  | 413 | Over 5 MB once the envelope is added |
+  | 413 | Over 5 MB once the envelope is added. hrfunc-web checks the same limit before forwarding, so seeing this means the two limits no longer agree |
   | 503 `Server is busy` | HRServ got no database connection within 2 seconds: more uploads at once than it has connections, or Postgres is not answering (then `/healthz` is 503 too). Nothing was stored; a retry is safe. If it keeps happening with no burst of uploads, look for a stuck query: `dc exec -T postgres psql -U postgres -d hrserv -c "SELECT pid, state, now() - query_start AS running, left(query, 60) FROM pg_stat_activity WHERE datname = 'hrserv';"` |
   | 503 `Node is not the write primary` | The node is running as a replica (see that symptom above) |
   | 302 | Cloudflare Access sent the upload to its login page: the `hrserv-upload` app has no Service Auth policy, or stopped accepting the token |

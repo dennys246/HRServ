@@ -113,8 +113,8 @@ shipped with 0 policies attached → 302-redirect-to-login for all traffic,
 (b) the frontend's API key variable on Render contained the wrong value (the CF
 Access Client Secret pasted into the wrong slot) → 401 on every shadow
 forward. Both invisible until someone uploaded. (Shadow forwarding is gone, so
-these now hit real uploads: (b) fails them visibly, and (a) loses them while
-reporting success. See the next entry.)
+these now hit real uploads. Both fail them visibly: hrfunc-web reports success only
+when HRServ confirms the stored row, and never follows a redirect.)
 
 **Why deferred:** No code path can detect dashboard drift directly. The
 startup warning in hrfunc-web catches the missing-key case; the rest
@@ -124,50 +124,35 @@ requires manual audit.
 dashboard, verify both Access apps show "Policies assigned: 1"; verify
 tunnel UUID matches; verify Render env vars by name (don't need values).
 
-## hrfunc-web can store an upload twice
+## A resubmitted upload can be stored twice
 
-**Where:** `hrfunc-web/app.py`, `forward_to_backend` (10-second timeout).
+**Where:** `hrfunc-web/app.py`, `upload_json` (two 10-second attempts, same name and bytes).
 
-**Symptom:** If HRServ stores an upload but answers after 10 seconds, the frontend
-reports a failure. The researcher retries, the retry gets a new `stored_filename`, and
-the submission is stored twice. Not seen in production.
+**Symptom:** hrfunc-web sends a timed-out forward once more under the same
+`stored_filename`, which HRServ answers with the row it already has. If HRServ stores the
+upload but both attempts time out, or the answer is lost another way (a connection reset, a
+gateway error, a 503 on the second attempt), the researcher sees a failure and submits again
+under a new name, and the submission is stored twice. Not seen in production.
 
-**Why deferred:** The fix belongs in the hrfunc-web repo, and a duplicate is easier to
-repair than a loss.
+**Why deferred:** It needs HRServ to be slow for 20 seconds or an answer lost in transit, and
+a duplicate is easier to repair than a loss.
 
-**Resolve when:** duplicates appear (same `content_sha256` or study and size, minutes
-apart), or the next hrfunc-web change to uploads.
+**Resolve when:** duplicates appear: same study and nearly the same `size_bytes`, minutes
+apart. `content_sha256` won't match, because each submission carries its own name and time.
 
 ## A burst of uploads larger than the pool is turned away
 
 **Where:** `hrserv/config.py:db_pool_max_size=8`, `hrserv/db.py:ACQUIRE_TIMEOUT_SECONDS`.
 
 **Symptom:** With more than 8 uploads in flight, the ninth waits up to 2 seconds for a
-database connection (twice per upload at most) and is then answered 503 "Server is busy". Nothing is lost, and the
-researcher retries, but a bulk-upload tool would see many of those.
+database connection (twice per upload at most) and is then answered 503 "Server is busy".
+Nothing is lost, and the researcher retries, but a bulk-upload tool would see many of those.
 
 **Why deferred:** Uploads are sparse today, and failing fast is the right answer to a
 burst the frontend would otherwise time out on.
 
 **Resolve when:** before adding any feature that sends uploads in bulk. Fix: raise the
 pool size together with the worker count (see "Re-enable multi-worker uvicorn").
-
-## hrfunc-web 5MB limit checks wrong byte sequence
-
-**Where:** `hrfunc-web/app.py` upload_json route, after augmentation step.
-
-**Symptom:** The 5MB check at `app.py:407` compares `len(original_bytes)`,
-but the bytes actually forwarded are `augmented_bytes` (which includes the
-`_hrf_submission` envelope and form fields). User uploads a 4.9MB file +
-fills out the form → augmented payload exceeds 5MB → HRServ returns 413
-→ user sees "Upload failed: Payload too large" after filling out a long
-form. Data is not corrupted but UX is bad.
-
-**Why deferred:** Edge case — requires near-5MB file. Not user-impacting
-at typical HRF sizes (~kilobytes per channel × ~50 channels = sub-MB).
-
-**Resolve when:** the first time a real user hits this. Fix: check
-`len(augmented_bytes)` instead, and reject before forwarding.
 
 ## Postgres role over-privileged
 
