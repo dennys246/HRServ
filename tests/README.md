@@ -12,8 +12,10 @@ export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/hrserv_test
 uv run pytest
 ```
 
-Each test runs inside its own transaction that rolls back at teardown
-(`conftest.py:db_conn` fixture), so tests don't see each other's writes.
+**The suite wipes the database it connects to.** The `pool` fixture in
+`conftest.py` truncates `hrf_submissions` and `api_keys` before each test so
+tests don't see each other's writes; nothing is rolled back. Only ever point
+`DATABASE_URL` at the throwaway database above.
 
 ## CI
 

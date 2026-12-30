@@ -4,7 +4,7 @@ Issues surfaced during the bootstrap pre-push review that we intentionally
 shipped instead of fixing immediately. Each one has an explicit "do this
 when…" resolution moment so they don't slip.
 
-The CLAUDE.md rule is no band-aids without a planned fix moment — this file
+The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
@@ -523,9 +523,7 @@ docker.service fails, hrserv.service fails, no HRServ until manual
 intervention. The 120s bound makes this a clean failure (not infinite
 hang) but it's still an outage.
 
-**Why deferred:** Calendar item, not code. Already in
-`project_jib_jab_2026_05_15_outage.md` memory but worth tracking here
-too.
+**Why deferred:** Calendar item, not code.
 
 **Resolve when:** Calendar reminder for 2026-10-15 to either:
 1. Disable key expiry in Tailscale admin (preferred for servers), or

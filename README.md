@@ -42,7 +42,7 @@ production.
 | Backup/restore (not yet wired) | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) |
 | Shadow validation (historical) | [docs/SHADOW_WINDOW.md](docs/SHADOW_WINDOW.md) |
 | Deferred items | [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md) |
-| Development standards | [CLAUDE.md](CLAUDE.md) |
+| Development standards, agent instructions | [AGENTS.md](AGENTS.md) |
 
 ## Local development
 
@@ -90,7 +90,7 @@ hrserv/
   docs/                    ARCHITECTURE, OPERATIONS, NEW_NODE_SETUP, KEY_ROTATION,
                            SHADOW_WINDOW, MONITORING, PHASE_2A_HRSERV1_SETUP,
                            FAILOVER, BACKUP_RESTORE, FOLLOWUPS
-  tests/                   pytest suite (real Postgres, rolled-back transactions)
+  tests/                   pytest suite (real Postgres; TRUNCATES the target database)
   pyproject.toml           uv + ruff + mypy + pytest config
 ```
 

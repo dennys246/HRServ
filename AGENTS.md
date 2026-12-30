@@ -1,0 +1,140 @@
+# AGENTS.md
+
+Instructions for every coding agent and contributor working on HRServ, whatever the tool. HRServ is a FastAPI
+service that accepts HRF JSON uploads from the `hrfunc-web` frontend and stores them in Postgres.
+
+This is the only place for rules. `CLAUDE.md` just imports this file, for Claude Code; never add rules there.
+
+- **Current status** (which machine is primary, what is running): [README.md](README.md). Don't restate it here.
+- **Original plan:** [BOOTSTRAP.md](BOOTSTRAP.md). History, not current state.
+- **Sibling repos:** [HRFunc](https://github.com/dennys246/hrfunc) is the Python library that writes the JSON.
+  `hrfunc-web` is the Flask frontend on Render that adds the `_hrf_submission` envelope and forwards it here. Either
+  can change to suit HRServ: raise the need, don't work around it.
+
+## Safety
+
+HRServ is live and holds researchers' submissions.
+
+- **Run pytest only against the throwaway test database.** The `pool` fixture truncates the submissions and API key
+  tables of whatever `DATABASE_URL` names, and nothing stops it from being production. Check the variable first.
+- **Ask the owner before anything that touches production,** including: SSH to a node, anything in `/opt/hrserv`, the `dc`
+  alias or any `docker` command against the production stack, `launchctl` or `systemctl`, `deploy/launchd/install.sh`,
+  minting or revoking keys, Render variables, Cloudflare settings, and any POST to `api.hrfunc.org`. A smoke-test
+  upload writes a real row.
+- **Never run `down -v` on a production stack.** It deletes the database. It is fine for the test stack.
+- **Check `COMPOSE_ROLE_FILE` before and after any git operation on the production Mac** (pull, checkout, stash, reset). In
+  `deploy/launchd/bin/hrserv-up.sh` the committed default is the replica file; the primary role is a local edit. On the
+  primary it must read `docker-compose.primary.yml`; if not, stop and tell the owner. If the edit is lost, the next boot
+  refuses every upload while `/healthz` stays green.
+- **Don't run `scripts/promote_replica.sh --confirm`.** It cannot promote yet; see the known issues in
+  [docs/FAILOVER.md](docs/FAILOVER.md).
+- **This repository is public.** Never commit secrets, `.env` files, real submissions, submitter emails, IP addresses, a
+  `pg_hba.conf` with real addresses in it, or anything from the private notes (last section).
+
+## Commands
+
+```bash
+uv sync                          # install deps from uv.lock
+
+# Required before calling a change done. CI runs the same four:
+uv run ruff check .
+uv run ruff format --check .     # `uv run ruff format .` rewrites files to fix this
+uv run mypy hrserv
+uv run pytest                    # database tests skip without DATABASE_URL; a skip is not a pass
+```
+
+Start the test database and point pytest at it:
+
+```bash
+docker compose -f docker/docker-compose.test.yml up -d    # on the shared Mac host: docker --context colima compose ...
+export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/hrserv_test
+```
+
+## Development standards
+
+The owner set these as hard rules.
+
+1. **Test every promised behavior:** every endpoint contract, auth rule and schema invariant. Re-run the related tests
+   when you change code and write new ones when you add behavior. Shipping without tests needs the owner's explicit
+   approval and a follow-up issue.
+2. **Work in branches and review before pushing.** Never commit to `main`; GitHub does not enforce this. Before pushing,
+   get two independent reviews, in parallel if your tool can, otherwise as two separate passes:
+   - **Execution:** correctness, edge cases, test adequacy.
+   - **Architecture:** system fit, coupling, effects on HRFunc, `hrfunc-web`, the schema and replication.
+
+   Report the findings to the owner, and push only with their go-ahead for that branch.
+3. **Fix root causes.** Don't loosen assertions, suppress exceptions or use `--no-verify`. If a band-aid is truly
+   needed, say so and record it in [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md) with a "Resolve when".
+4. **Stop and ask on uncertain majors.** If you are under 80% confident about an API contract, schema, deployment,
+   security or cross-repo decision, ask the owner, batching questions. Decide small things (names, file layout)
+   yourself.
+
+## Code conventions
+
+- Python 3.12+, FastAPI, asyncpg, Postgres 16, pydantic-settings. Type hints on every function; mypy is strict.
+- **Async on the request path.** The argon2 verify is CPU-bound, so it runs in a thread executor.
+- **No mutable module-level state.** The app's settings and database pool live on `app.state`, wired in the lifespan handler.
+- **Error bodies are shown to users.** The frontend flashes the response text, so use plain reasons ("Invalid API key",
+  "Payload too large") and never leak stack traces, table names or paths.
+- **Log with** `logging.getLogger("hrserv.<module>")`. Only command-line scripts print.
+- **Don't break what others rely on** without checking `hrfunc-web`: the upload contract in [README.md](README.md), and the
+  `/healthz` body (`status`, `node_role`) and CORS origins, which the site's status indicator and uptime alerts read.
+
+## Tests
+
+- They use a real Postgres, because the schema's behavior is the contract. Don't mock it.
+- The `pool` fixture truncates both tables before each test. There is no transaction rollback.
+- Endpoint tests use `httpx.AsyncClient` against the app; no running server is needed.
+- Keep `tests/fixtures/sample_hrf.json` small. It tests semantics, not throughput.
+
+## Topology and migrations
+
+- `NODE_ROLE=primary` accepts writes; `replica` answers 503 on `/upload_json`. Both serve `/healthz`.
+- Replication runs over Tailscale, and failover is manual ([docs/FAILOVER.md](docs/FAILOVER.md)).
+- On macOS, always pair a role's compose file with `docker/docker-compose.macos.yml`.
+- **Never edit a migration that has been applied.** Add the next number and keep it idempotent. There is no migration
+  runner: each file is named in `.github/workflows/ci.yml`, `docker/postgres/initdb/01-create-roles.sh` and
+  `docker/postgres/test-initdb/01-apply-migrations.sh`, so update all three.
+  None of them touches the live database: the owner applies it there before code that needs it is deployed.
+- Run DDL on the primary only. It reaches the replica through the WAL.
+
+## Shared Mac host
+
+big-mac-mini also runs other projects. **Nothing here may change the host's current Docker context**; a co-tenant's tools
+refuse to run when it moves.
+
+- Never run `docker context use`. Name the engine instead: `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock` in scripts,
+  `docker --context colima ...` by hand.
+- Every `colima start` passes `--activate=false`, and `~/.colima/default/colima.yaml` keeps `autoActivate: false`.
+- Never start, stop or delete a Colima profile HRServ didn't create. HRServ's is `default`. Restarting it also affects a
+  co-tenant, so ask first.
+- After a reboot, `docker context show` must give the same answer as before it.
+
+Details: [deploy/launchd/README.md](deploy/launchd/README.md).
+
+## Production problems
+
+Check the host and network before suspecting recent PRs. Follow the triage order in
+[docs/OPERATIONS.md](docs/OPERATIONS.md). For SSH or network trouble on jib-jab, use
+[docs/NETWORK_TROUBLESHOOTING.md](docs/NETWORK_TROUBLESHOOTING.md).
+
+Several runbooks still describe the period before the 2026-05-14 cutover. Where a doc disagrees with the README about
+status, trust the README. In particular, KEY_ROTATION, BACKUP_RESTORE
+and OPERATIONS name `HRFUNC_API_KEY_HRSERV`, but the frontend reads `HRFUNC_API_KEY`; and an "Invalid API key" error now
+comes from HRServ, not the legacy backend.
+
+## Out of scope for the MVP
+
+- Read, list or search endpoints; a web UI; sending email (the frontend does that after a 200).
+- Automated failover, and retries or queues for uploads (the user retries).
+- A dependency on the HRFunc library. Validation stays format-agnostic.
+
+## Private notes
+
+The owner's agents share notes in `~/.agents/memory/hrserv/`; start with its `MEMORY.md`. Say in your first reply
+whether you could read it. If it is missing or your sandbox blocks it, carry on and don't search for it elsewhere.
+
+- Notes are background and may be stale: check them against the code.
+- Record a lasting fact there, not in your tool's own private memory. If every contributor needs it, propose adding it
+  to this file instead.
+- Never copy a note into this repository without the owner's approval, and never write credentials there.

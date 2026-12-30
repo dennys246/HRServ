@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Personal coding-agent settings (shared rules live in AGENTS.md)
+.claude/settings.local.json
+CLAUDE.local.md

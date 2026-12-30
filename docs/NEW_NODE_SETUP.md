@@ -231,22 +231,10 @@ grep replication docker/postgres/pg_hba.conf
 docker compose -f docker/docker-compose.primary.yml restart postgres
 ```
 
-**About committing this change:** The peer IP is a tailnet IP (CGNAT
-100.64.0.0/10), not a public IP, so committing it to the repo doesn't
-expose anything that isn't already in the Tailscale account. Whether to
-commit is a style call:
-
-- **Commit it**: pg_hba.conf becomes a faithful record of the live
-  config. Pro: anyone cloning the repo to set up a recovery primary
-  gets the right starting state. Con: the file ships out-of-the-box
-  with one operator's tailnet IPs in it.
-- **Leave uncommitted**: keep the repo's pg_hba.conf as the
-  placeholder-only template; operators re-run `configure_pg_hba.sh`
-  every time they git pull. Pro: cleaner repo. Con: easy to forget,
-  and the file will keep showing as dirty in git.
-
-For now, do not commit until Phase 2c is stable. Track the substituted
-value in your password manager or local notes alongside the tailnet IPs.
+**Never commit this change.** This repo is public, and the substituted file holds
+a real tailnet IP. Keep the committed `pg_hba.conf` as the placeholder template and
+record the value in your password manager or private notes. The file stays dirty in
+git on that node, so re-run `configure_pg_hba.sh` if a pull or checkout reverts it.
 
 ## Step 5 — On hrserv-1: ensure a replication slot exists
 
@@ -599,8 +587,8 @@ For a production replica (the Mac Mini in August):
 
 - `docs/PHASE_2A_HRSERV1_SETUP.md`'s "Lessons learned" — append a dated
   entry for what surprised you setting up this node.
-- Memory file `project_hardware_plan.md` — update the "currently a test
-  replica" / "Mac Mini production replica" state.
+- README "Current status", and the owner's private status note (see
+  AGENTS.md §"Private notes") — record which machine now has which role.
 - If this is the August Mac Mini cutover: also delete the test replica
   per `docs/PHASE_2C_TEST_REPLICA_DECOMMISSION.md` (write that doc when
   the time comes).
