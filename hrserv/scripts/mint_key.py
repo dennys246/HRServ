@@ -78,9 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     except LabelAlreadyExistsError:
         print(
             f"ERROR: an API key labeled {args.label!r} already exists.\n"
-            f"To rotate it, first revoke the old one:\n"
-            f"  UPDATE api_keys SET revoked_at = now() WHERE id = '{args.label}';\n"
-            f"Then re-run with a NEW label (audit trails are easier with distinct labels).",
+            f"Labels are never reused. Re-run with a new one, such as "
+            f"{args.label + '-YYYY-MM-DD'!r}.\n"
+            f"Keep the old key active until the frontend uses the new one; revoking it "
+            f"first breaks uploads. See docs/KEY_ROTATION.md.",
             file=sys.stderr,
         )
         return 1

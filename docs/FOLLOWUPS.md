@@ -117,29 +117,30 @@ range. Both are easy to fix in pg_hba.conf after the fact.
 
 ## External monitoring / alerting on /healthz
 
-**Symptom:** No external poller is watching `https://api.hrfunc.org/healthz`.
-If HRServ dies overnight, no one knows until a user tries to upload.
+**Status:** Per the README, UptimeRobot → Pushover watches `/healthz` since
+2026-07-15.
 
-**Why deferred:** Not blocking Phase 2b shadow window since legacy backend
-is still authoritative. But CRITICAL before cutover.
+**Still open:** the production monitor should match `"node_role":"primary"`, not just
+`"status":"ok"`. A node that boots as a replica stays green while refusing every
+upload. See `docs/MONITORING.md`.
 
-**Resolve when:** before flipping `HRFUNC_UPLOAD_URL` on Render to point at
-HRServ (per `docs/SHADOW_WINDOW.md` cutover criteria). Setup is ~5 minutes
-of UptimeRobot or BetterStack — see `docs/MONITORING.md`.
+**Resolve when:** next time anyone opens the UptimeRobot dashboard (5 minutes).
 
 ## Backups not yet wired (DR exposure)
 
-**Where:** Full Phase 2a deployment.
+**Where:** the current primary, `big-mac-mini`.
 
-**Symptom:** Single disk on jib-jab. No B2, no cross-ship to a peer
-(no peer exists yet), no nightly cron. Disk failure = total loss of
-post-shadow-cutover data.
+**Symptom:** One node, one disk, no working backup job, no peer, no B2. Disk
+failure loses every submission stored since 2026-07-15. No other database has
+them; the frontend's notification emails carry a best-effort copy.
 
-**Why deferred:** Phase 2a was the receiver-only milestone. Backups are
-explicitly part of Phase 2c per BOOTSTRAP.md.
+**Why deferred:** It shouldn't have been. This was a cutover blocker, and the
+cutovers on 2026-05-14 and 2026-07-15 went ahead without it: the first because the
+legacy site's internet was failing, the second because jib-jab was down.
 
-**Resolve when:** Phase 2c — `docs/BACKUP_RESTORE.md` describes the target
-state. Restore drill is mandatory before cutover.
+**Resolve when:** OVERDUE; do this before other feature work. Needs the macOS port
+below, a B2 repository, a schedule, and a passed restore drill
+(`docs/BACKUP_RESTORE.md`).
 
 ## Tailscale key expiry on hrserv-1 (deadline 2026-11-07)
 
@@ -152,7 +153,7 @@ cross-node backup ship breaks silently.
 **Why deferred:** Easy to fix (single click in tailnet admin); easy to
 forget. Tracking here so we don't.
 
-**Resolve when:** before 2026-08-01 (well ahead of expiry). Admin console
+**Resolve when:** PAST DUE; state unknown. Check it when reviving jib-jab. Admin console
 → machines → jib-jab → "Disable key expiry". Repeat for hrserv-2 when it
 joins.
 
@@ -163,9 +164,11 @@ env vars. All live outside the repo.
 
 **Symptom:** Phase 2b debug revealed two specific cases: (a) Access apps
 shipped with 0 policies attached → 302-redirect-to-login for all traffic,
-(b) `HRFUNC_API_KEY_HRSERV` env var contained the wrong value (the CF
+(b) the frontend's API key variable on Render contained the wrong value (the CF
 Access Client Secret pasted into the wrong slot) → 401 on every shadow
-forward. Both invisible until someone uploaded.
+forward. Both invisible until someone uploaded. (Shadow forwarding is gone, so
+these now hit real uploads: (b) fails them visibly, and (a) loses them while
+reporting success. See the next entry.)
 
 **Why deferred:** No code path can detect dashboard drift directly. The
 startup warning in hrfunc-web catches the missing-key case; the rest
@@ -174,6 +177,22 @@ requires manual audit.
 **Resolve when:** quarterly. Add to operator calendar: open Cloudflare
 dashboard, verify both Access apps show "Policies assigned: 1"; verify
 tunnel UUID matches; verify Render env vars by name (don't need values).
+
+## hrfunc-web reports success after a redirect
+
+**Where:** `hrfunc-web/app.py`, `forward_to_backend` and the status check after it.
+
+**Symptom:** `requests.post` follows redirects and the frontend checks only for status
+200. If Cloudflare Access redirects to its login page (seen in Phase 2b, when an
+Access app had no policy), the POST becomes a GET of that page, which returns 200.
+The researcher sees success and nothing is stored. Found by review 2026-12-29 and
+reproduced against a local stub, not seen in production.
+
+**Why deferred:** The fix belongs in the hrfunc-web repo.
+
+**Resolve when:** the next hrfunc-web change, and before any Cloudflare Access change.
+Pass `allow_redirects=False` and require `"ok": true` in the JSON body, with a test for
+each.
 
 ## Connection-pool exhaustion under burst
 
@@ -314,19 +333,8 @@ catch the inverse risk (disappeared replica + unbounded WAL growth).
 
 ## Shadow latency not logged
 
-**Where:** `hrfunc-web/app.py:_shadow_forward`.
-
-**Symptom:** Each shadow log line records statuses but not elapsed
-milliseconds for either backend. Without latency comparison, cutover
-safety can't include "HRServ p95 is within X of legacy."
-
-**Why deferred:** Not blocking shadow validation — status comparison is
-enough to determine correctness. But adds confidence at cutover time.
-
-**Resolve when:** before cutover, OR during any shadow-window analysis
-where divergence patterns suggest a timing issue. Fix: 4 lines in
-`_shadow_forward` to wrap each request in `time.monotonic()` deltas and
-include `primary_ms=` / `shadow_ms=` in the log line.
+**Resolved (moot):** the shadow window closed on 2026-05-14 and hrfunc-web removed
+the dual-write code.
 
 ## Legacy host Postgres 17 data dir still present
 
@@ -535,7 +543,7 @@ hang) but it's still an outage.
 
 ## promote_replica.sh cannot actually promote
 
-**Where:** `scripts/promote_replica.sh:82` and `:88`, plus the literal
+**Where:** `scripts/promote_replica.sh:92` and `:98`, plus the literal
 `NODE_ROLE:` values in both role compose files.
 
 **Symptom:** Two independent breaks, both platform-agnostic and verified
@@ -559,8 +567,9 @@ currently has none, violating the tests-for-promised-behavior rule).
 `docs/FAILOVER.md` carries a KNOWN ISSUES banner pointing here so nobody
 trusts the runbook in the meantime.
 
-**Resolve when:** BEFORE the Mac Mini is promoted to primary (planned Phase
-D of the July 2026 migration). Hard blocker for any real failover.
+**Resolve when:** before a replica starts streaming. (The Mini became primary on
+2026-07-15 as a fresh standup, so this was bypassed, not fixed.) Hard blocker for
+any real failover.
 
 ## backup.sh is Linux-only
 
@@ -573,13 +582,13 @@ is written but before the rsync (peer) and restic (B2) legs. From cron
 that's zero off-site copies, silently, plus an un-shredded plaintext dump
 left on disk every night.
 
-**Why deferred:** The Mini is a replica for now; backups continue to run on
-hrserv-1 (Linux), where the script works. Receiving cross-shipped dumps on
+**Why deferred:** Written while the Mini was meant to be a replica. It became the
+primary on 2026-07-15, so there is now no node where this script both works and
+matters. Receiving cross-shipped dumps on
 the Mini needs no porting (Remote Login + a writable `PEER_DIR` — see
 NEW_NODE_SETUP Step 12).
 
-**Resolve when:** before the Mini becomes primary (same trigger as the
-promote_replica.sh entry). Port sketch: replace `shred -u` with `rm -P` (or
+**Resolve when:** OVERDUE; part of "Backups not yet wired" above. Port sketch: replace `shred -u` with `rm -P` (or
 brew `gshred`), move paths to operator-writable locations, schedule via
 launchd `StartCalendarInterval` instead of cron, then re-run the
 `BACKUP_RESTORE.md` restore drill from the Mac.

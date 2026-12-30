@@ -1,25 +1,24 @@
 # HRServ backup and restore runbook
 
-> **🚨 STATUS (as of 2026-05): NOT YET WIRED UP.** Phase 2a deployed
-> HRServ on a single node with no backups configured. The `scripts/backup.sh`
-> exists but no cron is scheduled, no Backblaze B2 account is set up, and
-> no peer node exists to cross-ship to.
+> **🚨 STATUS (docs checked 2026-12-29): NOT WIRED UP on the current primary.**
+> HRServ is the only receiver, so losing the primary's disk loses the only
+> database holding the submissions. hrfunc-web also emails each one, with the full
+> JSON attached, to the address in its `SUBMISSIONS_NOTIFY_EMAIL`. That is best-effort
+> (it needs SMTP configured, and send failures are only logged), so treat it as a
+> last resort, not a backup.
 >
-> **Real exposure today:** if the disk on `jib-jab.org` dies, every
-> `hrf_submissions` row accumulated since shadow went live is lost. The
-> legacy `flask.jib-jab.org` backend remains the authoritative source for
-> all uploads during the shadow window, so its database is still the
-> backup-of-record — but the moment cutover happens (per
-> `docs/SHADOW_WINDOW.md`), this gap becomes critical.
+> - `scripts/backup.sh` does not work on macOS, and the primary is a Mac: it calls
+>   `shred`, which macOS lacks, so it stops before any off-site copy and leaves
+>   an unencrypted dump behind. See `docs/FOLLOWUPS.md` §"backup.sh is Linux-only".
+> - No replica is running to ship to, and there is no record of a Backblaze B2
+>   repository being set up.
 >
-> **Do NOT cut over to HRServ as authoritative until backups are wired.**
-> This is the single highest-priority follow-up before Phase 2c finishes.
->
-> The rest of this document describes the TARGET state for Phase 2c.
+> The rest of this document describes the TARGET state. When backups run and a
+> restore drill has passed, replace this banner with the date of that drill.
 
-Backups exist in three places (local node, peer node, Backblaze B2). A backup
+Backups will exist in three places (local node, peer node, Backblaze B2). A backup
 you haven't restored is not a backup — the drill described here is mandatory
-before Phase 3 of the rollout, and should be re-run quarterly.
+before backups count as working, and should be re-run quarterly.
 
 ## Backup configuration
 
@@ -149,4 +148,4 @@ The procedure is the same as the drill, but:
   there, point `api.hrfunc.org` at a brand-new tunnel terminating on that box.
 
 In all cases, after restore: run `scripts/mint_key.py` to issue a new API key and tell
-the Flask frontend operator to rotate `HRFUNC_API_KEY_HRSERV` on Render.
+the Flask frontend operator to set it as `HRFUNC_API_KEY` on Render.

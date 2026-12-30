@@ -1,6 +1,6 @@
 # NETWORK_TROUBLESHOOTING.md
 
-Playbook for diagnosing network issues on `jib-jab` (the primary HRServ host) after
+Playbook for diagnosing network issues on `jib-jab` (`hrserv-1`; not the primary since 2026-07-15) after
 relocation, reboot, or seemingly random connectivity failures. Distilled from the
 multi-hour outage on 2026-05-16 — read this BEFORE chasing the same rabbit holes again.
 
@@ -9,7 +9,7 @@ multi-hour outage on 2026-05-16 — read this BEFORE chasing the same rabbit hol
 `jib-jab` is a mobile Debian 13 box on residential WiFi behind an Arris mesh router.
 Network stack: `NetworkManager` manages the WiFi interface (`wlp5s0`, Intel AX200);
 `wpa_supplicant` runs in D-Bus mode (NetworkManager-controlled). `tailscaled` provides
-a private mesh network. `cloudflared` provides outbound-only HTTPS tunneling for
+a private mesh network. When the HRServ stack is up, `cloudflared` provides outbound-only HTTPS tunneling for
 HRServ (no inbound ports exposed). `fail2ban` protects sshd. Remote SSH is via Tailscale
 (`ssh dennys@jib-jab.org` resolves to the **tailnet IP**, not public IP — public IP
 changes never break SSH).

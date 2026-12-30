@@ -19,7 +19,7 @@ performed while jib-jab was down, with the empty-dataset trade-off accepted
 deliberately. jib-jab (Linux) is pending revival and re-seed as the
 streaming replica, which will restore two-node redundancy. External
 monitoring (UptimeRobot → Pushover) watches `/healthz` per-node and in
-production.
+production. **Backups are not wired up** ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
 
 ## Quick reference
 
@@ -90,7 +90,7 @@ hrserv/
   docs/                    ARCHITECTURE, OPERATIONS, NEW_NODE_SETUP, KEY_ROTATION,
                            SHADOW_WINDOW, MONITORING, PHASE_2A_HRSERV1_SETUP,
                            FAILOVER, BACKUP_RESTORE, FOLLOWUPS
-  tests/                   pytest suite (real Postgres; TRUNCATES the target database)
+  tests/                   pytest suite (real Postgres; TRUNCATES the *_test database)
   pyproject.toml           uv + ruff + mypy + pytest config
 ```
 

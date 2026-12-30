@@ -7,42 +7,32 @@ production. See `BOOTSTRAP.md` for the original design rationale; see
 ## The 30-second picture
 
 ```
-  ┌──────────────┐        ┌──────────────────┐        ┌──────────────────┐
-  │  Researcher  │        │ hrfunc-web       │        │ Legacy backend   │
-  │  with HRfunc │  POST  │ (Flask, Render)  │──────▶ │ flask.jib-jab.org│
-  │  estimates   │ ─────▶ │ hrfunc.org       │        │ (authoritative)  │
-  └──────────────┘        │                  │        └──────────────────┘
-                          │  forward_to_     │
-                          │   backend() ×2   │
-                          │  (Phase 3 dual-  │
-                          │   write)         │        ┌──────────────────┐
-                          │                  │──────▶ │ HRServ (shadow)  │
-                          └──────────────────┘        │ api.hrfunc.org   │
-                                                      │ Cloudflare Tunnel│
-                                                      │   ▼              │
-                                                      │ hrserv-1         │
-                                                      │ (jib-jab.org)    │
-                                                      │   ▼              │
-                                                      │ Postgres 16      │
-                                                      │ hrf_submissions  │
-                                                      └──────────────────┘
+  Researcher          hrfunc-web                   HRServ (current primary)
+  with HRFunc  POST   (Flask on Render)   POST     api.hrfunc.org
+  estimates   ─────▶  hrfunc.org         ─────▶    Cloudflare Access + Tunnel
+                      adds _hrf_submission           ▼
+                                                   hrserv container (FastAPI)
+                                                     ▼
+                                                   Postgres 16: hrf_submissions
 ```
 
 A researcher runs `montage.save("study_HRFs.json")` from the HRFunc library
 on their machine. They upload that JSON through hrfunc.org's web UI. The
 Flask app (`hrfunc-web`) augments the JSON with a `_hrf_submission` envelope
 (submitter email, study, DOI, filenames, experimental context) and forwards
-the augmented payload to BOTH the legacy backend (still authoritative) AND
-HRServ (shadow validation). Once shadow proves stable for ~weeks, the
-authoritative URL is flipped to HRServ.
+the augmented payload to HRServ, which validates and stores it.
+
+HRServ has been the only receiver since the 2026-05-14 cutover. Before that,
+hrfunc-web also wrote to a legacy backend (`flask.jib-jab.org`); that code was
+removed. `docs/SHADOW_WINDOW.md` is the record of that period.
 
 ## The three repos
 
 | Repo | What it is | Where it runs |
 |---|---|---|
 | **HRFunc** (`pip install hrfunc`) | Python library for estimating hemodynamic response functions from fNIRS data. Produces `montage.save()` JSON files. | Researchers' own machines. |
-| **hrfunc-web** | Flask web app — guides/docs site + upload form. Augments uploaded JSON with submitter metadata and forwards to one or two backends. | Render (`hrfunc.org`, `www.hrfunc.org`). |
-| **HRServ** (this repo) | FastAPI receiver. Validates + persists augmented uploads in Postgres. Eventually serves read endpoints for the HRtree. | Homelab node(s); currently just `hrserv-1` (jib-jab.org). |
+| **hrfunc-web** | Flask web app — guides/docs site + upload form. Augments uploaded JSON with submitter metadata and forwards it to HRServ. | Render (`hrfunc.org`, `www.hrfunc.org`). |
+| **HRServ** (this repo) | FastAPI receiver. Validates + persists augmented uploads in Postgres. Eventually serves read endpoints for the HRtree. | Homelab nodes. The README's "Current status" says which one is primary. |
 
 ## Auth — three independent layers
 
@@ -67,21 +57,12 @@ even though HRServ's own auth would have responded 200.
 
 ## Topology
 
-**Today (post-Phase 2b):**
-- `hrserv-1` is the only production node. Linux x86_64, on the legacy
-  jib-jab.org machine that originally ran the Flask backend (legacy Flask
-  still runs alongside HRServ; they share nginx + a host).
-- Single point of failure. Single disk. No replica, no off-site backup yet.
+Two nodes by design: a primary that takes every write, and a streaming replica at
+a different site. The README's "Current status" is the one place that says which
+machine has which role, and whether the replica is running.
 
-**Future (Phase 2c, May–Aug 2026):**
-- A separate home-built Linux PC joins as a **test replica** to validate
-  streaming replication, failover scripts, and the backup chain before
-  production stakes get involved. Its data is non-canonical; can be wiped.
-
-**Future (Aug 2026+):**
-- A Mac Mini (already purchased, arrives August) replaces the test PC as
-  `hrserv-2` in a separate physical location. At that point the triple-copy
-  backup story (local + cross-shipped + B2) becomes real.
+- `hrserv-1` is `jib-jab` (Linux x86_64).
+- `hrserv-2` is `big-mac-mini` (macOS + Colima).
 
 **Node naming convention:** `hrserv-1`, `hrserv-2` are role-agnostic
 machine identities. After a failover the names stay put even though roles
@@ -119,22 +100,20 @@ but seq-scans.
 - **Inbound public traffic** to HRServ goes ONLY through Cloudflare Tunnel.
   No host ports are published for the application. The tunnel connector
   (`cloudflared` container) opens an outbound QUIC connection to Cloudflare
-  POPs (currently `den01`, `den03`, `dfw06`, `dfw08`); ingress traffic
-  rides those connections back.
-- **Tailscale** is the private network for inter-node Postgres replication.
-  `hrserv-1`'s tailnet IP is `100.91.182.4`. The Postgres container binds
-  `${TAILSCALE_IP}:5432` (NOT public). When hrserv-2 joins, replication
-  will dial that IP over the tailnet.
-- **`pg_hba.conf`** rule for replication is set to `127.0.0.1/32` until the
-  test replica gets a real tailnet IP — substituted via
-  `scripts/configure_pg_hba.sh`.
+  POPs; ingress traffic rides those connections back.
+- **Tailscale** is the private network for Postgres replication between nodes. On
+  Linux, Postgres binds the node's tailnet IP. On macOS that address doesn't
+  exist inside Colima's VM, so Postgres binds loopback and needs
+  `tailscale serve` to accept a peer (`deploy/launchd/README.md`).
+- **`pg_hba.conf`** ships with a placeholder that must be substituted on each node
+  with `scripts/configure_pg_hba.sh`. The result is never committed.
 
 ## What's running where
 
 | Service | Container | Host port | Notes |
 |---|---|---|---|
-| `postgres` | postgres:16 | `${TAILSCALE_IP}:5432` | Bound to tailnet IP only |
-| `hrserv` | hrserv:local (built locally) | 8000 internal only | uvicorn `--workers 2` |
+| `postgres` | postgres:16 | Linux: `${TAILSCALE_IP}:5432`; macOS: `127.0.0.1:15432` | Never public |
+| `hrserv` | hrserv:local (built locally) | 8000 internal only | uvicorn `--workers 1` |
 | `cloudflared` | cloudflare/cloudflared:latest | none (outbound only) | Authenticates with `TUNNEL_TOKEN` |
 
 Compose project name is `hrserv` (intentionally role-agnostic — survives
@@ -169,7 +148,7 @@ See also:
 - `docs/NEW_NODE_SETUP.md` — adding additional nodes
 - `docs/OPERATIONS.md` — day-to-day
 - `docs/KEY_ROTATION.md` — API key lifecycle
-- `docs/FAILOVER.md` — manual failover (not yet possible without hrserv-2)
+- `docs/FAILOVER.md` — manual failover (read its status banner first)
 - `docs/BACKUP_RESTORE.md` — backup story (not yet wired)
-- `docs/SHADOW_WINDOW.md` — running and evaluating shadow validation
+- `docs/SHADOW_WINDOW.md` — historical: the pre-cutover validation period
 - `docs/FOLLOWUPS.md` — deferred items

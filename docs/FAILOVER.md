@@ -1,35 +1,27 @@
 # HRServ failover runbook
 
-> **🚨 STATUS (as of 2026-05): NOT YET POSSIBLE.** This runbook assumes a
-> production replica exists. As of writing, only `hrserv-1` is deployed.
-> Phase 2c (test replica on a home-built PC) and the August Mac Mini
-> arrival will land the replica that makes this runbook executable.
+> **🚨 STATUS (2026-07-15): NOT EXECUTABLE.** Two things are missing: a streaming
+> replica, and a promotion script that works (KNOWN ISSUES below).
 >
-> **Current realistic recovery if hrserv-1 dies right now:** stand up a
-> fresh hrserv-1 on whatever hardware you can find, re-run the Phase 2a
-> runbook (`docs/PHASE_2A_HRSERV1_SETUP.md`), and accept the data loss for
-> everything submitted since shadow went live. **The legacy `flask.jib-
-> jab.org` backend is still authoritative** during the shadow window, so
-> its database is the only source of truth that survives.
+> `big-mac-mini` (macOS, Colima) is the primary. It was stood up fresh, not
+> promoted, so this runbook has never been exercised. `jib-jab` (Linux) is waiting to
+> be revived and re-seeded as the replica. Once it streams, the "macOS/Colima notes"
+> section applies to the PRIMARY side: serving replication from a Mac needs the
+> pg_hba decision in its item 3.
 >
-> Until Phase 2c lands, also see `docs/BACKUP_RESTORE.md` — backups are
-> similarly aspirational.
->
-> **Update 2026-07-15 (supersedes the above):** `big-mac-mini` (macOS,
-> Colima) is now the **PRIMARY**, via a fresh-primary standup while jib-jab
-> was down — the empty-dataset trade-off was accepted deliberately (see
-> "Path B" in `docs/NEW_NODE_SETUP.md`). No promotion was involved, so the
-> known issues below remain unexercised and unfixed. `jib-jab` (Linux) is
-> pending revival and re-seed as the replica; once it streams, this runbook
-> becomes executable — after the KNOWN ISSUES are fixed, and noting that
-> the "macOS/Colima notes" section now applies to the PRIMARY side
-> (serving replication FROM a Mac is the item-3 pg_hba decision).
+> **If the primary dies today:** stand up a fresh primary with "Path B" in
+> `docs/NEW_NODE_SETUP.md`, mint a new key and set `HRFUNC_API_KEY` on Render. No
+> other database holds the submissions, and backups are not wired
+> (`docs/BACKUP_RESTORE.md`), so try to recover the old data first. On a Mac it is
+> inside Colima's `default` VM: **never run `colima delete`**, which destroys it.
+> As a last resort, the frontend's submission notification emails carry a copy of each
+> upload's JSON.
 
 > **🐛 KNOWN ISSUES (verified 2026-07-15, unfixed — promotion will NOT work
 > as written):** `scripts/promote_replica.sh` has two bugs, platform-independent:
-> (a) line 82 runs `pg_ctl promote` via `docker compose exec`, which executes
+> (a) line 92 runs `pg_ctl promote` via `docker compose exec`, which executes
 > as **root** in the postgres image; `pg_ctl` refuses to run as root, so the
-> script aborts before promoting (needs `exec -T -u postgres`). (b) line 88's
+> script aborts before promoting (needs `exec -T -u postgres`). (b) line 98's
 > `NODE_ROLE=primary docker compose up` is a **no-op**: the compose file
 > hardcodes `NODE_ROLE: replica` as a literal, so the env prefix changes
 > nothing and hrserv keeps 503ing writes after "successful" promotion.
@@ -51,10 +43,10 @@ across role flips.
 Try these first, in order:
 
 1. **Is the host alive?** `tailscale ping <primary-host>` from the replica.
-2. **Is the Postgres container running?** `docker compose -f docker/docker-compose.primary.yml ps`
+2. **Is the Postgres container running?** `dc ps` (`docs/OPERATIONS.md` defines the alias)
 3. **Is HRServ running?** `curl -sS https://api.hrfunc.org/healthz`
 4. **Restart the stack** if the host is alive but the services are wedged:
-   `docker compose -f docker/docker-compose.primary.yml restart`
+   `dc restart`. On a Mac, check `type dc` first.
 
 Failover is only the answer if the current primary is truly gone or so degraded that
 restarting it isn't an option.
@@ -69,8 +61,8 @@ and prepare these BEFORE a failover window, not during one:
    on a Mac adds `-f docker/docker-compose.macos.yml` after the role file.
    Running `docker-compose.primary.yml` alone recreates Postgres with the
    `${TAILSCALE_IP}:5432` bind, which deterministically fails under Colima —
-   Postgres down mid-failover. The `dc` alias also hardcodes the replica
-   file; update it at promotion. Every command also names the engine
+   Postgres down mid-failover. A replica's `dc` alias names the
+   replica file; update it at promotion. Every command also names the engine
    (`docker --context colima ...`, which the `dc` alias carries): the Mac is
    shared and its current Docker context may point at a co-tenant's engine.
    `scripts/promote_replica.sh` sets `DOCKER_HOST` to HRServ's Colima socket
@@ -105,7 +97,9 @@ Before promoting, ensure no client can keep writing to the old primary:
 1. In the Cloudflare dashboard, **disable the api.hrfunc.org ingress rule** on the old
    primary's tunnel (or delete the DNS record temporarily — DNS change propagates
    faster than tunnel reconfig).
-2. If the old primary is reachable: `docker compose -f docker/docker-compose.primary.yml down`
+2. If the old primary is reachable, run `dc down` there (never `-v`). On a Mac, bare
+   `docker compose` may reach a co-tenant's engine and leave HRServ running; the alias
+   names the right one. Confirm with `dc ps`.
 3. Double-check no writes are landing: tail the application logs and watch
    `hrf_submissions` row count for ~30 seconds.
 

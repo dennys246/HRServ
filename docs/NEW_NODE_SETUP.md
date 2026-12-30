@@ -5,10 +5,10 @@ How to bring up an additional HRServ node — as a **test replica**, a
 below). Steps are written for both supported OSes; where they differ, each
 step carries a Linux and a macOS variant.
 
-**Current topology (2026-07-15):** primary = `big-mac-mini` (macOS,
-Colima); `jib-jab` (Linux) is being re-seeded as the replica. Node names
-are machine names, never roles — only `api.hrfunc.org` encodes "who is
-production".
+**Which machine is primary now?** See the README's "Current status". This guide says
+"the current primary" and "the new node" throughout, because roles move between
+machines. Node names are machine names, never roles; only `api.hrfunc.org`
+encodes "who is production".
 
 ## OS quickstart — where the paths diverge
 
@@ -62,14 +62,19 @@ For the long-form history of the first Linux node, see
 
 | | Test replica | Production replica |
 |---|---|---|
-| Purpose | Validate replication mechanics before production stakes | Real DR for hrserv-1 |
+| Purpose | Validate replication mechanics before production stakes | Real DR for the current primary |
 | Data | Non-canonical; can be wiped + rebuilt freely | Canonical from the moment it catches up |
-| Location | Same building as hrserv-1 OK | MUST be different building/site |
+| Location | Same building as the primary OK | MUST be different building/site |
 | Backup leg | Doesn't count toward triple-copy | Counts toward triple-copy |
 | When deleted | When prod replica arrives | Never (or when retired) |
 
-The May–Aug 2026 plan: home-built PC as test replica → Mac Mini in August
-as production replica.
+> **Replicating from a macOS primary?** Settle this before Step 4. Its Postgres listens
+> on loopback only, so it needs `tailscale serve`, and the peer then arrives from a
+> Docker bridge address that the `/32` rule in Step 4 never matches. The decision
+> and its trade-offs are in `docs/FAILOVER.md` §"macOS/Colima notes" item 3.
+>
+> **Re-seeding a machine that used to be primary?** Fence it first: stop its stack
+> and remove the `api.hrfunc.org` hostname from its tunnel, so it can't take uploads.
 
 ## Prerequisites
 
@@ -89,7 +94,7 @@ Before starting, on the new box:
   growth is anticipated.
 - An SSH path you (the operator) can reach.
 
-On `hrserv-1`, you need:
+On the current primary, you need:
 
 - Working `dc` alias and the stack running (`dc ps` shows healthy)
 - Postgres `REPLICATOR_PASSWORD` from `docker/.env` saved in your password
@@ -175,7 +180,7 @@ tailscale ip -4
 ```
 
 Record the new node's tailnet IP (e.g., `100.64.x.x`). You'll plug it into
-two places: hrserv-1's `pg_hba.conf` (replication peer) and this node's
+two places: the primary's `pg_hba.conf` (replication peer) and this node's
 `.env` (`PRIMARY_TAILSCALE_IP` and `TAILSCALE_IP`).
 
 **Disable key expiry NOW** in https://login.tailscale.com/admin/machines —
@@ -191,7 +196,7 @@ cd /opt/hrserv
 git clone https://github.com/dennys246/HRServ.git .
 git checkout main
 
-# Same QoL alias as hrserv-1, but pointing at the REPLICA compose file:
+# The `dc` alias these docs use (docs/OPERATIONS.md), pointing at the REPLICA compose file:
 echo "alias dc='docker compose -f docker/docker-compose.replica.yml'" >> ~/.bashrc
 source ~/.bashrc
 ```
@@ -205,17 +210,16 @@ echo "alias dc='docker --context colima compose -f /opt/hrserv/docker/docker-com
 source ~/.zshrc
 ```
 
-## Step 4 — On hrserv-1: open replication to this peer
+## Step 4 — On the current primary: open replication to this peer
 
-This is the one cross-node coordination step. On `hrserv-1`, with the new
+This is the one cross-node coordination step. On the current primary, with the new
 node's tailnet IP (from Step 2):
 
 ```bash
 cd /opt/hrserv
 
-# Heads-up: pg_hba.conf on hrserv-1's working tree probably has an UNCOMMITTED
-# local edit from Phase 2a (the 127.0.0.1 placeholder substituted before any
-# real replication peer existed). Check first:
+# Heads-up: pg_hba.conf in the primary's working tree probably has an UNCOMMITTED
+# local edit (127.0.0.1 substituted before any real peer existed). Check first:
 git diff docker/postgres/pg_hba.conf
 
 # If the diff only shows the 127.0.0.1 substitution (expected), the script
@@ -227,8 +231,9 @@ git diff docker/postgres/pg_hba.conf
 grep replication docker/postgres/pg_hba.conf
 # Expected: host    replication     replicator     100.64.X.Y/32  scram-sha-256
 
-# Restart Postgres on hrserv-1 to pick up the new pg_hba:
-docker compose -f docker/docker-compose.primary.yml restart postgres
+# Restart Postgres on the primary to pick up the new pg_hba
+# (check `type dc` first: it must name the primary compose file):
+dc restart postgres
 ```
 
 **Never commit this change.** This repo is public, and the substituted file holds
@@ -236,7 +241,7 @@ a real tailnet IP. Keep the committed `pg_hba.conf` as the placeholder template 
 record the value in your password manager or private notes. The file stays dirty in
 git on that node, so re-run `configure_pg_hba.sh` if a pull or checkout reverts it.
 
-## Step 5 — On hrserv-1: ensure a replication slot exists
+## Step 5 — On the current primary: ensure a replication slot exists
 
 Without an explicit slot, `wal_keep_size=1GB` (in
 `docker/postgres/primary.conf`) limits how far behind a replica can fall
@@ -245,19 +250,19 @@ before WAL is removed. Creating a slot guarantees retention indefinitely
 it).
 
 ```bash
-# On hrserv-1:
-docker compose -f docker/docker-compose.primary.yml exec postgres \
+# On the current primary:
+dc exec postgres \
     psql -U postgres -d hrserv -c \
     "SELECT pg_create_physical_replication_slot('hrserv_2');"
 
 # Verify:
-docker compose -f docker/docker-compose.primary.yml exec postgres \
+dc exec postgres \
     psql -U postgres -d hrserv -c \
     "SELECT slot_name, slot_type, active FROM pg_replication_slots;"
 ```
 
-Replace `hrserv_2` with whatever this peer will be — slot names use
-underscores, not hyphens.
+Replace `hrserv_2` here and in Step 6 with the new node's machine name (`hrserv_1`
+for jib-jab). Slot names use underscores, not hyphens.
 
 ## Step 6 — On the new node: bootstrap the data dir via pg_basebackup
 
@@ -271,7 +276,7 @@ cd /opt/hrserv
 docker volume create hrserv_pg_data_replica
 
 # Capture the primary tailnet IP:
-PRIMARY_TS_IP=100.91.182.4   # hrserv-1's tailnet IP (verify with `tailscale status` from new node)
+PRIMARY_TS_IP=100.64.X.Y     # the CURRENT primary's tailnet IP, from `tailscale status`; never this node's own
 read -s -p "REPLICATOR_PASSWORD: " REPLICATOR_PW; echo
 
 # Run pg_basebackup inside a throwaway postgres container that writes into the volume.
@@ -310,12 +315,12 @@ $EDITOR docker/.env
 
 Fill in:
 ```
-POSTGRES_PASSWORD=<same as hrserv-1's POSTGRES_PASSWORD>
-HRSERV_DB_PASSWORD=<same as hrserv-1's HRSERV_DB_PASSWORD>
-REPLICATOR_PASSWORD=<same as hrserv-1's REPLICATOR_PASSWORD>
+POSTGRES_PASSWORD=<same as the primary's POSTGRES_PASSWORD>
+HRSERV_DB_PASSWORD=<same as the primary's HRSERV_DB_PASSWORD>
+REPLICATOR_PASSWORD=<same as the primary's REPLICATOR_PASSWORD>
 
 TAILSCALE_IP=<this node's tailnet IP from Step 2>
-PRIMARY_TAILSCALE_IP=<hrserv-1's tailnet IP, e.g. 100.91.182.4>
+PRIMARY_TAILSCALE_IP=<the current primary's tailnet IP>
 REPLICA_TAILSCALE_IP=<this node's own IP — unused on replica but kept for symmetry>
 
 TUNNEL_TOKEN=<new tunnel token from Step 8 below>
@@ -336,7 +341,7 @@ the primary's, so role definitions match by construction. The replica's
 dir is already populated by `pg_basebackup`, which means these env values
 are not actually used for first-boot role creation on the replica.
 
-In practice you should still set them to match hrserv-1's values, because:
+In practice you should still set them to match the primary's values, because:
 - if you ever wipe the data dir and re-bootstrap, initdb WILL run on the
   fresh dir using these values
 - the values appear in error messages and logs, so having them match
@@ -348,7 +353,7 @@ In practice you should still set them to match hrserv-1's values, because:
 ## Step 8 — Cloudflare Tunnel for the new node
 
 The new node has its own tunnel + connector. DNS for `api.hrfunc.org`
-stays pointed at hrserv-1's tunnel until manual failover (per
+stays pointed at the current primary's tunnel until manual failover (per
 `docs/FAILOVER.md`). The replica's tunnel just sits idle in DNS but is
 ready when needed.
 
@@ -514,7 +519,7 @@ Run the drill at least twice — boot races don't always fire on the first try.
 
 ## Step 10 — Verify replication is healthy
 
-On hrserv-1 (the primary):
+On the current primary:
 ```bash
 dc exec postgres psql -U postgres -d hrserv -c \
     "SELECT client_addr, state, sent_lsn, write_lsn, flush_lsn, replay_lsn, sync_state
@@ -535,7 +540,7 @@ dc exec postgres psql -U postgres -d hrserv -c \
 # Expect: 0 or very small
 ```
 
-Test write propagation: on hrserv-1, INSERT a sentinel row into a test
+Test write propagation: on the primary, INSERT a sentinel row into a test
 table; on the new node, SELECT it within 1–2 seconds. (Or just upload a
 fresh HRF through hrfunc.org and check `hrf_submissions` on both.)
 
@@ -566,16 +571,16 @@ docker compose -f docker/docker-compose.replica.yml exec hrserv \
 
 ## Step 12 — Backups (if this is a production replica)
 
-For a test replica, skip — backups stay on hrserv-1 + B2 only.
+For a test replica, skip — backups stay on the primary + B2 only.
 
-For a production replica (the Mac Mini in August):
+For a production replica:
 1. Set up Backblaze B2 (or your chosen off-site) per
    `docs/BACKUP_RESTORE.md` — create the bucket, mint app keys, populate
-   `RESTIC_REPOSITORY` env on hrserv-1.
-2. Configure `scripts/backup.sh` to cross-ship dumps from hrserv-1 to this
-   node over Tailscale. Add a cron entry on hrserv-1 (`15 3 * * *`).
+   `RESTIC_REPOSITORY` env on the primary.
+2. Configure `scripts/backup.sh` to cross-ship dumps from the primary to this
+   node over Tailscale, and schedule it on the primary (cron on Linux).
    If this node is a Mac: enable Remote Login (System Settings → Sharing)
-   so hrserv-1 can rsync in, and create a `PEER_DIR` the operator owns.
+   so the primary can rsync in, and create a `PEER_DIR` the operator owns.
    Note `backup.sh` itself is Linux-only today and must be ported before
    it ever RUNS ON a Mac node (see `docs/FOLLOWUPS.md` §"backup.sh is
    Linux-only") — receiving dumps is fine.
@@ -589,9 +594,6 @@ For a production replica (the Mac Mini in August):
   entry for what surprised you setting up this node.
 - README "Current status", and the owner's private status note (see
   AGENTS.md §"Private notes") — record which machine now has which role.
-- If this is the August Mac Mini cutover: also delete the test replica
-  per `docs/PHASE_2C_TEST_REPLICA_DECOMMISSION.md` (write that doc when
-  the time comes).
 
 ## Common pitfalls
 
