@@ -67,9 +67,8 @@ last moments before a crash may exist only on the old primary. Keep its disk.
    Without it Postgres fails to start under Colima. Every command also names the engine
    (`docker --context colima ...`, which the `dc` alias carries), because the Mac is shared.
    The promotion script does both itself. Never `docker context use`.
-2. **Leave `COMPOSE_ROLE_FILE` and the `dc` alias alone.** In `deploy/launchd/bin/hrserv-up.sh`
-   it names this node's compose file, and so its data volume. Promotion does not change it.
-   Ignore the comment in that script that says otherwise (`docs/FOLLOWUPS.md`).
+2. **Leave `COMPOSE_ROLE_FILE` and the `dc` alias alone.** In `~/.hrserv/node.env` it names
+   this node's compose file, and so its data volume. Promotion does not change it.
 3. **Serving replication to a peer** needs `tailscale serve` and a rule for Docker's address
    range: `docs/NEW_NODE_SETUP.md` Step 4 has the commands. This is needed for Step 7, not for
    the promotion itself.
@@ -149,8 +148,7 @@ skip ahead by up to 32. That is normal after a promotion.
   - Linux: run `systemctl show hrserv -p Environment -p ExecStart`. `Environment` must be
     `COMPOSE_ROLE_FILE=docker-compose.replica.yml`, and `ExecStart` must contain
     `${COMPOSE_ROLE_FILE}`. Otherwise reinstall the unit: `docs/NEW_NODE_SETUP.md` Step 9.5.iii.
-  - macOS: `grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh` must name
-    `docker-compose.replica.yml`.
+  - macOS: `cat ~/.hrserv/node.env` must name `docker-compose.replica.yml`.
 - **It must boot as the primary:** `grep '^NODE_ROLE=' docker/.env` must print
   `NODE_ROLE=primary`.
 
@@ -181,7 +179,7 @@ that never reached the new primary, and take a dump of it. Then:
    - `docker/.env`: delete any `NODE_ROLE` line, and set `PRIMARY_TAILSCALE_IP` to the new
      primary. **A leftover `NODE_ROLE=primary` makes a replica claim to be the primary.**
    - Its boot chain and `dc` alias: `docker-compose.replica.yml`. On Linux that is the drop-in
-     in Step 9.5.iii; on macOS it is `COMPOSE_ROLE_FILE` in `hrserv-up.sh`.
+     in Step 9.5.iii; on macOS it is `COMPOSE_ROLE_FILE` in `~/.hrserv/node.env`.
 3. **Seed it** with `pg_basebackup` into an empty `hrserv_pg_data_replica` volume
    (`docs/NEW_NODE_SETUP.md` Step 6). If the node has been a replica before, that volume holds
    its old database: dump it, then remove that one volume by name.

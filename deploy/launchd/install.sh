@@ -65,6 +65,16 @@ for bin in /opt/homebrew/bin/tailscale /opt/homebrew/bin/colima /opt/homebrew/bi
         fail=1
     fi
 done
+# The node's role lives outside the repository, where no pull or checkout can
+# change it. The boot script refuses to start the stack without it.
+ROLE_FILE=""
+if ! ROLE_FILE="$(sudo -u "$OPERATOR" -H "$LAUNCHD_DIR/bin/hrserv-up.sh" --print-role)"; then
+    echo "ERROR: this node's role is not set (see the message above). On a node set up as a" >&2
+    echo "primary:  echo COMPOSE_ROLE_FILE=docker-compose.primary.yml > $OPERATOR_HOME/.hrserv/node.env" >&2
+    echo "On any other node, a promoted replica included, name docker-compose.replica.yml." >&2
+    fail=1
+    ROLE_FILE=""
+fi
 if [[ ! -f "$HRSERV_DIR/docker/.env" ]]; then
     echo "ERROR: $HRSERV_DIR/docker/.env missing — do NEW_NODE_SETUP Step 7 first." >&2
     fail=1
@@ -117,8 +127,8 @@ fi
 # for the operator, compose is new enough to parse `ports: !override`
 # (>= 2.24, required by docker-compose.macos.yml), and docker/.env
 # interpolates the role file cleanly. No docker daemon needed for `config`.
-if ! operator_docker compose \
-        -f "$HRSERV_DIR/docker/docker-compose.replica.yml" \
+if [[ -n "$ROLE_FILE" ]] && ! operator_docker compose \
+        -f "$HRSERV_DIR/docker/$ROLE_FILE" \
         -f "$HRSERV_DIR/docker/docker-compose.macos.yml" \
         config --quiet; then
     echo "ERROR: compose config validation failed for $OPERATOR. Either the brew" >&2
@@ -171,7 +181,7 @@ done
 
 cat <<EOF
 
-Installed. The daemons activate on the next boot — reboot deliberately and
+Installed. This node boots from $ROLE_FILE. The daemons activate on the next boot — reboot deliberately and
 verify (see deploy/launchd/README.md §Verify):
 
     sudo reboot

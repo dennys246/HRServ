@@ -51,7 +51,7 @@ SAFETY_RULES = [
     "Run pytest only against the throwaway test database",
     "Ask the owner before anything that touches production",
     "Never run `down -v` on a production stack",
-    "Check `COMPOSE_ROLE_FILE` before and after any git operation",
+    "Check the production Mac's role before restarting its stack, and before and after any git operation",
     "Don't run `scripts/promote_replica.sh --confirm`",
     "Never switch a node to the other role's compose file",
     "This repository is public",

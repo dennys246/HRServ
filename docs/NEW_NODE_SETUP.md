@@ -39,8 +39,8 @@ like 2026-07-15 — the flow is shorter:
 
 1. Steps 0–3 (pre-flight, runtime, Tailscale, clone) and Step 7 (`.env`),
    but the compose file everywhere is `docker-compose.primary.yml`
-   (macOS: plus the override; set `COMPOSE_ROLE_FILE` in
-   `deploy/launchd/bin/hrserv-up.sh` accordingly).
+   (macOS: plus the override; write `COMPOSE_ROLE_FILE=docker-compose.primary.yml` to
+   `~/.hrserv/node.env` in Step 9.5-mac).
 2. Step 8 (tunnel) — and this node DOES get the `api.hrfunc.org` public
    hostname (path `^/(healthz|upload_json)$` → `http://hrserv:8000`) plus its per-node
    `<node>.hrfunc.org` healthz hostname. DNS CNAMEs target the tunnel's
@@ -546,8 +546,20 @@ fdesetup status        # must be Off
 # If colima is currently under brew services, hand ownership to our daemon:
 brew services stop colima 2>/dev/null || true
 
+# This node's role, kept outside the repository so no pull can change it.
+mkdir -p ~/.hrserv
+# A replica (the usual case). On Path B, a fresh primary, do NOT run this line:
+echo 'COMPOSE_ROLE_FILE=docker-compose.replica.yml' > ~/.hrserv/node.env
+# Path B only, a node set up as a primary:
+#   echo 'COMPOSE_ROLE_FILE=docker-compose.primary.yml' > ~/.hrserv/node.env
+
 sudo /opt/hrserv/deploy/launchd/install.sh
 ```
+
+The boot script starts the compose file named in `~/.hrserv/node.env` and refuses to start
+anything without it (`deploy/launchd/README.md` §"This node's role"). The installer ends by
+printing which file the node boots from: check it is the one you meant, and that `type dc`
+names the same file.
 
 The installer checks preconditions, renders your username into the plists,
 and installs them WITHOUT starting anything — the next reboot activates the

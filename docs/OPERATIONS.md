@@ -58,6 +58,8 @@ A node set up as a replica uses `docker-compose.replica.yml` instead, and keeps 
 it is promoted (`docs/FAILOVER.md` §"The one rule"). **Check with `type dc` before
 relying on it:** each file has its own data volume, so using the wrong one starts a different
 database. Existing rows and keys appear to be gone, but they are still in the other volume.
+On macOS the boot chain takes its role from `~/.hrserv/node.env`, separately from the alias:
+the two must name the same file, and nothing enforces it.
 
 Recommended additions (not yet committed; consider adding):
 
@@ -111,10 +113,7 @@ so it does not pick up `.env` changes or a rebuild. `dc up -d` does.
 To pull new code from `main`:
 ```bash
 cd /opt/hrserv
-git status --short        # on macOS, note the local role edit in hrserv-up.sh
-grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS: note it
-git pull --ff-only origin main
-grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh   # macOS: must be the same as before the pull
+git pull --ff-only origin main   # macOS: if it stops on hrserv-up.sh, do NOT stash or discard. See below
 ls migrations/            # a new file? apply it now, before the build: see "Re-run a migration"
 dc build hrserv           # only if hrserv/ Python code changed
 dc up -d                  # compose detects changes and recreates only what's needed
@@ -124,6 +123,11 @@ A new Postgres version in the role file is a config change too: `dc up -d` then 
 database, and uploads fail for some seconds. Read its release notes first, and update a replica
 before its primary. Run `dc pull postgres` straight after `git pull`: a reboot in between would
 otherwise keep the node down until the download finishes.
+
+**If the pull stops on a local change to `deploy/launchd/bin/hrserv-up.sh`, don't do what git
+suggests.** That edit is the node's role, from before the role moved to `~/.hrserv/node.env`;
+stashing or discarding it makes the next boot start the replica's database. Follow
+`deploy/launchd/README.md` §"Moving a node whose role is still an edit of the script" instead.
 
 If the new code needs a value in `docker/.env` that the node doesn't have yet, add it before
 `dc up -d`: the old container is replaced either way, and `hrserv` won't start without it. The
@@ -264,17 +268,20 @@ promote it to clear this.
 ### Symptom: "Node is not the write primary" (503)
 
 The node answering `api.hrfunc.org` is running as a replica. If it is supposed to be
-the primary, its role edit was probably lost in a pull or checkout.
+the primary, its role setting is probably wrong or was lost.
 
 ```bash
 curl -sS https://api.hrfunc.org/healthz      # node_role says "replica"
-grep '^COMPOSE_ROLE_FILE' /opt/hrserv/deploy/launchd/bin/hrserv-up.sh   # macOS
+cat ~/.hrserv/node.env                       # macOS: which role file does it boot from?
+grep -c -- --print-role /opt/hrserv/deploy/launchd/bin/hrserv-up.sh   # macOS: 0 means the file above is not read yet
 type dc                                      # which role file does the alias use?
 ```
 
 Only if the README and the owner agree that this machine is the primary: on a node that was
-set up as a primary, set `COMPOSE_ROLE_FILE="docker-compose.primary.yml"` in that script. On
-a **promoted replica**, leave the script alone and check that `docker/.env` has
+set up as a primary, set `COMPOSE_ROLE_FILE=docker-compose.primary.yml` in that file. (If the
+grep printed 0, the role is still an edit inside the script: see `deploy/launchd/README.md`
+§"Moving a node whose role is still an edit of the script".) On
+a **promoted replica**, leave the file alone and check that `docker/.env` has
 `NODE_ROLE=primary`. Then restart as described under "Cloudflare 502 or 503" below. If another machine
 is the primary, the hostname points at the wrong tunnel. **Never make a second
 node primary to clear this error.**
@@ -304,7 +311,8 @@ a role mismatch instead, and a restart won't fix it: see "`/healthz` is 503" abo
 > **macOS/Colima node?** The systemd/journalctl commands below have no
 > meaning there. **First check the role**, because the recovery command restarts the
 > stack in whatever role this file names:
-> `grep '^COMPOSE_ROLE_FILE' /opt/hrserv/deploy/launchd/bin/hrserv-up.sh`. On a node set
+> `cat ~/.hrserv/node.env` (and the `--print-role` grep from "Node is not the write primary"
+> above: 0 means the role is still the edit inside the script). On a node set
 > up as a primary it must say `docker-compose.primary.yml`; on a promoted replica,
 > `docker-compose.replica.yml`. Then: recovery is
 > `sudo launchctl kickstart -k system/com.hrfunc.hrserv` (the

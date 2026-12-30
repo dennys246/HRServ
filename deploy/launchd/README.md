@@ -143,13 +143,111 @@ docker context show
 Run the drill at least twice in a row — the 2026-05-16 class of bug
 (races) doesn't always fire on the first boot.
 
+## This node's role
+
+Which compose file the node boots from, and so which data volume, is one line in
+`~/.hrserv/node.env` in the operator's home:
+
+```
+COMPOSE_ROLE_FILE=docker-compose.primary.yml
+```
+
+Use `docker-compose.primary.yml` on a node set up as a primary and
+`docker-compose.replica.yml` on every other node, a promoted replica included. The file
+is outside the repository on purpose: no pull, checkout or reset can change it. It is the
+launchd counterpart of the systemd drop-in in `deploy/hrserv.service`.
+
+Two things can still put a node on the wrong database:
+
+- **A checkout older than this mechanism.** The script from before it ignores the file and
+  boots the replica file. Never move `/opt/hrserv` back to such a commit; to run older code,
+  roll back the image instead (`hrserv:before-NN`).
+- **The `dc` alias.** It names its compose file separately. `type dc` and
+  `~/.hrserv/node.env` must name the same role file; nothing enforces it.
+
+To see which file the node would boot from, without changing anything:
+
+```bash
+cd /opt/hrserv
+grep -q -- --print-role deploy/launchd/bin/hrserv-up.sh && deploy/launchd/bin/hrserv-up.sh --print-role
+```
+
+Always use this guarded form. It prints nothing when the script on disk is the older one,
+which ignores its arguments and **restarts the stack** if run.
+
+**There is no default.** Without the file, or with anything else in that line,
+`bin/hrserv-up.sh` logs an error to `logs/launchd-hrserv.log` and stops before it touches
+Docker, and `install.sh` refuses to install. At boot that means:
+
+- Docker's own restart policy brings back the containers that ran before, on the same
+  volume, but without the clean down and up this script exists to provide.
+- launchd runs the script again every 30 seconds, logging the error each time. `/healthz`
+  usually stays green, so no uptime alert fires:
+  `launchctl print system/com.hrfunc.hrserv | grep 'last exit code'` shows it.
+- **Writing a valid file while it is retrying restarts the stack within 30 seconds, in the
+  role you wrote.** Check which role the node should have before you write it.
+
+### Moving a node whose role is still an edit of the script
+
+A Mac set up before `node.env` existed has its role as an uncommitted edit of
+`bin/hrserv-up.sh`. Nothing below restarts the stack, and at no point is the script on
+disk without the right role.
+
+1. See what the node runs as now, and what is edited locally:
+   ```bash
+   cd /opt/hrserv
+   grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh
+   type dc
+   git status --short
+   git diff deploy/launchd/bin/hrserv-up.sh
+   ```
+   The grep and the alias must name the same role file. The diff must be the role line and
+   nothing else; if it holds more, stop and keep a copy of it first. `git status` may also
+   show `docker/postgres/pg_hba.conf` (the peer's address): leave it alone. Don't stash or
+   discard anything.
+2. Write that same role where the new script reads it. The old script ignores this file,
+   so this changes nothing yet:
+   ```bash
+   mkdir -p ~/.hrserv
+   echo 'COMPOSE_ROLE_FILE=docker-compose.primary.yml' > ~/.hrserv/node.env
+   cat ~/.hrserv/node.env
+   ```
+   (On a node that step 1 showed as a replica, write `docker-compose.replica.yml`.)
+3. Fetch, and check that `main` has the new script. This touches no file in the checkout:
+   ```bash
+   git fetch origin main
+   git show origin/main:deploy/launchd/bin/hrserv-up.sh | grep -c -- --print-role
+   ```
+   If that prints 0, stop: `main` does not have this change yet.
+4. Replace the edited script with the new one in a single step, and check it reads the
+   role from step 1:
+   ```bash
+   git checkout origin/main -- deploy/launchd/bin/hrserv-up.sh
+   grep -q -- --print-role deploy/launchd/bin/hrserv-up.sh && deploy/launchd/bin/hrserv-up.sh --print-role
+   ```
+   It must print the role file from step 1. If it prints an error instead, fix
+   `~/.hrserv/node.env` now.
+5. Bring the rest of the checkout up to date:
+   ```bash
+   git merge --ff-only origin/main
+   git status --short
+   ```
+   If the merge is refused, the node is still safe: the new script and its role file are
+   both in place. Sort out what it names and run it again.
+6. Carry on with the deploy as usual (`dc build hrserv`, `dc up -d`).
+7. The boot path is only proven by a reboot: run the drill in §Verify when convenient, and
+   check `launchctl print system/com.hrfunc.hrserv | grep 'last exit code'` says 0.
+
+Then delete the entry "The production Mac still carries its role as a local edit" from
+`docs/FOLLOWUPS.md`. Keep this section for any other Mac set up the old way.
+
 ## Troubleshooting
 
 - **Re-run the stack bringup NOW** (disruptive, kills in-flight requests —
-  the `systemctl restart hrserv` analogue). It starts the compose file named by
-  `COMPOSE_ROLE_FILE` in `bin/hrserv-up.sh`, so check that first: the committed
-  default is the replica file, and on a node set up as a primary that starts the wrong
-  database and refuses every upload.
+  the `systemctl restart hrserv` analogue). It starts the compose file named in
+  `~/.hrserv/node.env`, so check that first with the guarded command in §"This node's
+  role": the wrong role file starts another database and refuses every upload. If that
+  command prints nothing, the script is the older one and its role is the edit inside it.
   `sudo launchctl kickstart -k system/com.hrfunc.hrserv`
 - **colima daemon flapping**: `tail -f /opt/hrserv/logs/launchd-colima.log`.
   A repeating "waiting for tailnet IP" → exit 1 → 30s retry loop means
@@ -189,8 +287,8 @@ the `replicator` password are what protect it. Full steps: `docs/NEW_NODE_SETUP.
 - `com.hrfunc.backup.plist` — runs `scripts/backup.sh` nightly; installed only where
   `~/.hrserv/backup.env` exists, i.e. on the primary (`docs/BACKUP_RESTORE.md`)
 - `bin/colima-up.sh` — tailnet wait + `colima start --foreground --activate=false`
-- `bin/hrserv-up.sh` — dockerd wait + clean `compose down && up -d`; role
-  compose file is selected by `COMPOSE_ROLE_FILE` at the top of the script.
+- `bin/hrserv-up.sh` — dockerd wait + clean `compose down && up -d`; the role
+  compose file comes from `~/.hrserv/node.env` (§"This node's role").
   Leave it alone after a promotion: the other file has a different data volume
   (`docs/FAILOVER.md` §"The one rule"). Never run a role file on macOS without
   the override

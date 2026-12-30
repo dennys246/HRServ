@@ -23,10 +23,16 @@ HRServ is live and holds researchers' submissions.
   minting or revoking keys, Render variables, Cloudflare settings, and any POST to `api.hrfunc.org`. A smoke-test
   upload writes a real row.
 - **Never run `down -v` on a production stack.** It deletes the database. It is fine for the test stack.
-- **Check `COMPOSE_ROLE_FILE` before and after any git operation on the production Mac** (pull, checkout, stash, reset). In
-  `deploy/launchd/bin/hrserv-up.sh` the committed default is the replica file; the primary role is a local edit. While
-  that Mac is a node set up as a primary, it must read `docker-compose.primary.yml`; if not, stop and tell the owner. If
-  the edit is lost, the next boot starts another database and refuses every upload.
+- **Check the production Mac's role before restarting its stack, and before and after any git operation there:**
+  `grep -q -- --print-role deploy/launchd/bin/hrserv-up.sh && deploy/launchd/bin/hrserv-up.sh --print-role`.
+  While that Mac is a node set up as a primary it must print `docker-compose.primary.yml`; if it prints anything else,
+  stop and tell the owner. The other role's file is another database, and the next boot or restart starts whatever is
+  named. The role lives in `~/.hrserv/node.env`: never edit or delete it, except while re-seeding the node as a replica.
+  Never check out a commit from before `--print-role` existed: that script ignores the file and boots the replica file.
+  - If the command prints nothing, the script there is the old one and the role is a local edit of it, whether or not
+    `node.env` exists. A pull, checkout, stash or reset can undo that edit: check
+    `grep '^COMPOSE_ROLE_FILE' deploy/launchd/bin/hrserv-up.sh` before and after every git operation, and never run that
+    script, which restarts the stack whatever its arguments.
 - **Don't run `scripts/promote_replica.sh --confirm`.** It makes a node accept uploads and can't be undone.
   Only the owner runs it, during a real failover ([docs/FAILOVER.md](docs/FAILOVER.md)).
 - **Never switch a node to the other role's compose file,** except while re-seeding it as a replica. Each file has its own
