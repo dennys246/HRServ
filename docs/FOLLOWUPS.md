@@ -8,24 +8,6 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
-## Remove argon2 once no key depends on it
-
-**Where:** `hrserv/auth.py:_authenticate_legacy`, `api_keys.key_hash`, the
-`argon2-cffi` dependency.
-
-**Symptom:** Keys minted before migration 0002 have only an argon2 hash. Until
-such a key is used once (which records its SHA-256), every request with a wrong
-key still costs one argon2 verification per such key. They run one at a time,
-so the cost is bounded, but a flood of wrong keys delays real uploads.
-
-**Why deferred:** Dropping it at once would have meant rotating the production
-key in the same deploy.
-
-**Resolve when:** this returns 0 on the primary:
-`SELECT count(*) FROM api_keys WHERE key_sha256 IS NULL AND revoked_at IS NULL`.
-Then delete the legacy path and the dependency, and drop `key_hash` in a new
-migration.
-
 ## cloudflared.yml drift policy
 
 **Where:** `docker/cloudflared.yml`
@@ -270,7 +252,7 @@ X, then disable automatically."
 (e.g., a future API gateway) each have their own key.
 
 **Resolve when:** second `api_keys` row gets minted. Fix: add
-`expires_at TIMESTAMPTZ NULL` to schema (migration 0002), update
+`expires_at TIMESTAMPTZ NULL` to schema (a new migration), update
 `find_active_api_key` to filter `WHERE expires_at IS NULL OR expires_at
 > now()`, update mint_key to accept `--expires-at`.
 

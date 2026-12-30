@@ -144,10 +144,11 @@ dc exec postgres psql -U hrserv -d hrserv -f /migrations/000N_whatever.sql
 running against the old schema, every upload fails with "Internal server error"
 while `/healthz` stays green.
 
-Migration `0002_api_key_sha256.sql` in particular: after applying it, the
-existing key keeps working and is upgraded on its first upload. Rolling the code
-back is safe only until a key is minted by the new code; such a key has no
-argon2 hash, which the old code cannot handle.
+`api_keys.key_hash` is a leftover. Keys minted before migration 0002 stored an
+argon2 hash there; nothing reads it any more. The column stays because a restore
+re-applies every migration, and 0002 could not run again without it. A key that
+has only `key_hash` and no `key_sha256` cannot authenticate: mint a replacement
+(`docs/KEY_ROTATION.md`).
 
 Future-Denny note: this assumes the migration is idempotent (uses
 `IF NOT EXISTS`, etc.). When we add a real schema-migration framework

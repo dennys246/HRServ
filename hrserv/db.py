@@ -35,15 +35,6 @@ class APIKeyRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class LegacyAPIKeyRecord:
-    """An active key minted before migration 0002: only its argon2 hash is stored."""
-
-    id: str
-    key_hash: str
-    scopes: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class SubmissionInsert:
     """Inputs required to persist an HRF submission."""
 
@@ -188,58 +179,25 @@ async def find_active_api_key(pool: asyncpg.Pool, key_sha256: str) -> APIKeyReco
     return APIKeyRecord(id=row["id"], scopes=tuple(row["scopes"]))
 
 
-async def list_legacy_api_keys(pool: asyncpg.Pool) -> list[LegacyAPIKeyRecord]:
-    """Return unrevoked keys that have an argon2 hash but no SHA-256 yet."""
-    rows = await pool.fetch(
-        """
-        SELECT id, key_hash, scopes
-        FROM api_keys
-        WHERE revoked_at IS NULL AND key_sha256 IS NULL AND key_hash IS NOT NULL
-        """
-    )
-    return [
-        LegacyAPIKeyRecord(id=row["id"], key_hash=row["key_hash"], scopes=tuple(row["scopes"]))
-        for row in rows
-    ]
-
-
-async def record_api_key_sha256(pool: asyncpg.Pool, *, key_id: str, key_sha256: str) -> None:
-    """Store the SHA-256 of a legacy key that has just been verified with argon2."""
-    await pool.execute(
-        """
-        UPDATE api_keys
-        SET key_sha256 = $2
-        WHERE id = $1 AND key_sha256 IS NULL
-        """,
-        key_id,
-        key_sha256,
-    )
-
-
 async def insert_api_key(
     pool: asyncpg.Pool,
     *,
     label: str,
-    key_sha256: str | None = None,
-    key_hash: str | None = None,
+    key_sha256: str,
     scopes: Sequence[str] = ("ingest",),
 ) -> None:
     """Insert a new API key row. The plaintext never reaches this module.
-
-    `key_sha256` is what new keys store. `key_hash` (argon2) exists only so tests
-    can create a key as it looked before migration 0002.
 
     A bare SHA-256 is safe only for a secret nobody can guess. Pass the digest of
     a key from `generate_secret`, never of a password someone chose.
     """
     await pool.execute(
         """
-        INSERT INTO api_keys (id, key_sha256, key_hash, scopes)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO api_keys (id, key_sha256, scopes)
+        VALUES ($1, $2, $3)
         """,
         label,
         key_sha256,
-        key_hash,
         list(scopes),
     )
 

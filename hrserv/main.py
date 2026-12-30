@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -99,8 +98,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
-    # Bounds concurrent argon2 work for pre-0002 keys; see hrserv/auth.py.
-    app.state.legacy_key_gate = asyncio.Semaphore(1)
 
     # CORS is scoped to safe, idempotent methods so widening cors_origins can
     # never expose POST /upload_json to a browser caller. The frontend uses this

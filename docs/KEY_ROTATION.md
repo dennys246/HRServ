@@ -83,7 +83,7 @@ No upload window where requests fail.
 There is no clean "same-label, replace-in-place" rotation path with the
 current schema. Two reasons it fails:
 
-1. **`api_keys.id TEXT PRIMARY KEY` + UNIQUE on `key_hash`** means
+1. **`api_keys.id TEXT PRIMARY KEY`** means
    `mint_key.py` rejects a re-mint with the same label.
 2. **The FK `hrf_submissions.api_key_id REFERENCES api_keys(id)`** has
    no `ON DELETE` clause. As soon as the first submission lands tagged

@@ -159,7 +159,7 @@ def backup(database_url: str, tmp_path: Path) -> Backup:
 async def stored_row(pool: asyncpg.Pool) -> str:
     """Store one submission; return a checksum of the whole row."""
     async with pool.acquire() as conn:
-        await conn.execute("INSERT INTO api_keys (id, key_hash) VALUES ('k', 'h')")
+        await conn.execute("INSERT INTO api_keys (id, key_sha256) VALUES ('k', 'h')")
         await conn.execute(
             """INSERT INTO hrf_submissions
                (stored_filename, submitter_email, api_key_id, size_bytes, content_sha256, content)
