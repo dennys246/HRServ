@@ -45,6 +45,18 @@ curl -fsS https://api.hrfunc.org/healthz                 # 200 OK from anywhere
 
 If all those check out, the box is fine.
 
+## Settings that must stay true
+
+Set during the 2026-05-16 rebuild. Undoing any of them brings the outage back:
+
+- `NetworkManager` and `wpa_supplicant` enabled (never mask `wpa_supplicant`: NetworkManager drives it over
+  D-Bus), `networking` masked, `/etc/wpa_supplicant/ifupdown.sh` non-executable.
+- `tailscaled` enabled. Compose binds Postgres to `${TAILSCALE_IP}:5432`, so that address must exist before Docker
+  starts the stack. `deploy/docker.service.d/wait-for-tailscale.conf` ensures it with `tailscale wait` and
+  `TimeoutStartSec=120`; keep both.
+- The Wi-Fi profile keeps `cloned-mac-address=permanent` (never `stable` or `random`) and `powersave=2` (off).
+- fail2ban keeps its `ignoreip` line for trusted networks (section 1 below).
+
 ## SSH from Mac to jib-jab is hanging
 
 The 2026-05-16 outage cost hours because we chased the wrong layers. Diagnose **in this order**:
@@ -69,7 +81,7 @@ Then verify the ignore-trusted config exists:
 cat /etc/fail2ban/jail.d/ignore-trusted.conf
 ```
 
-If it doesn't, create it (this should already be there per CLAUDE.md):
+If it doesn't, create it (it should already be there):
 
 ```bash
 sudo tee /etc/fail2ban/jail.d/ignore-trusted.conf > /dev/null <<'EOF'

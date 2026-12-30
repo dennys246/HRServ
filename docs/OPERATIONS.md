@@ -162,6 +162,24 @@ monitoring**. Concrete recommendations, in priority order:
 > covers the SSH-hangs / packets-vanish / fail2ban-banned-me class of issues that block you
 > from running any of the diagnostics below.
 
+### Triage order
+
+Work through these before suspecting recent PRs. On 2026-05-15 we lost about
+20 minutes blaming merged code when the Docker bridge was at fault.
+
+1. **502 or 1033 from Cloudflare after a reboot, move or network change:** the
+   containers came up before the network or the tailnet IP was ready.
+   `dc ps` typically shows `hrserv` unhealthy while `cloudflared` and `postgres`
+   are healthy. Go to "Cloudflare 502 or 503 after a host reboot" below. Linux
+   recovery is `dc down && dc up -d` (never `-v`), then
+   `sudo systemctl restart docker` if that fails; macOS uses `launchctl`. If it recurs
+   on Linux with the wait-for-tailscale drop-in installed, confirm the drop-in ran:
+   `journalctl -u docker -b 0 | grep 'tailscale wait'`.
+2. **502 or 1033 with no host change:** suspect the tunnel. Check
+   `dc logs --tail 30 cloudflared` for registered connections.
+3. **"Internal server error" from HRServ itself:** check `dc logs hrserv`. Usually
+   Postgres is reachable but a query failed, or the connection pool is exhausted.
+
 ### Symptom: hrserv-web upload returns "Internal server error"
 
 Most likely cause: HRServ container crashed or Postgres is down.
