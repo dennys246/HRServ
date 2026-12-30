@@ -20,7 +20,7 @@ throwaway database such a name and never name a real one that way.
 
 **One run per database at a time.** Two runs sharing a database truncate each
 other's rows and fail with deadlocks or missing keys. For parallel runs, create a
-second database such as `hrserv_b_test` and apply `migrations/0001_init.sql` to it.
+second database such as `hrserv_b_test` and apply every file in `migrations/` to it, in order.
 
 **Backup tests** also need `age`, `rsync` and Postgres 16's `pg_dump` and `pg_restore` on
 your PATH. Without them they skip locally and fail in CI.
@@ -28,5 +28,5 @@ your PATH. Without them they skip locally and fail in CI.
 ## CI
 
 The GitHub Actions workflow (`.github/workflows/ci.yml`) spins up a Postgres
-service container, applies `migrations/0001_init.sql`, then runs the same
+service container, applies every migration, then runs the same
 `pytest` invocation as local.

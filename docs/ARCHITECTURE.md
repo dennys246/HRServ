@@ -42,10 +42,11 @@ Every write to `/upload_json` must clear all three:
    `CF-Access-Client-Id` + `CF-Access-Client-Secret`. Misconfigured request
    never reaches the origin. Configured per-app in the Cloudflare dashboard
    (`hrserv-upload` Access app with `Service Auth` policy).
-2. **App-level `x-api-key`** verified by HRServ via argon2 against the
-   `api_keys` table. Plaintext is one-time-mint via `scripts/mint_key.py`;
-   only argon2 hashes ever persist server-side. Scope check requires
-   `ingest`.
+2. **App-level `x-api-key`** looked up by HRServ in the `api_keys` table by
+   its SHA-256. Plaintext is one-time-mint via `scripts/mint_key.py`; only
+   the hash ever persists server-side. Scope check requires `ingest`. A key
+   minted before migration 0002 has an argon2 hash instead and is upgraded
+   the first time it is used.
 3. **Body validation** — JSON parses, root is dict-or-list, NaN/Infinity
    rejected, `_hrf_submission` envelope warn-logged-if-missing, 5 MiB max,
    `stored_filename` extractable for idempotent inserts.
@@ -73,9 +74,9 @@ OUT — they describe what role the file configures, not which physical box.
 ## Storage
 
 Postgres 16 in a docker container, named volume `hrserv_pg_data_primary`.
-Schema (per `migrations/0001_init.sql`):
+Schema (per `migrations/`):
 
-- `api_keys` — `id TEXT PRIMARY KEY` (this column is what the `mint_key --label X` CLI calls the "label" — same thing, different layer), `key_hash` (argon2), `scopes TEXT[]`, `created_at`, `revoked_at`.
+- `api_keys` — `id TEXT PRIMARY KEY` (this column is what the `mint_key --label X` CLI calls the "label" — same thing, different layer), `key_sha256` (what auth looks up), `key_hash` (argon2, only on keys older than migration 0002), `scopes TEXT[]`, `created_at`, `revoked_at`.
 - `hrf_submissions` — id (BIGSERIAL), stored_filename (UNIQUE), uploaded_at,
   hot-extracted columns (`submitter_email`, `study`, `doi`),
   `api_key_id` FK, `client_ip` (INET), `size_bytes`, `content_sha256`
@@ -123,7 +124,7 @@ role flips).
 
 - Python 3.12 in the HRServ container (3.13 OK locally for tests)
 - asyncpg ≥0.30
-- argon2-cffi ≥23.1 (uses argon2id with library defaults — exceeds OWASP min)
+- argon2-cffi ≥23.1 (only to verify keys minted before migration 0002)
 - pydantic + pydantic-settings ≥2.x
 - FastAPI ≥0.115
 - Postgres 16 (replica must match the major version)

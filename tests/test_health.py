@@ -56,3 +56,12 @@ async def test_healthz_head_returns_503_when_db_unreachable(
     r = await client_primary.head("/healthz")
     assert r.status_code == 503
     assert r.content == b""
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+async def test_interactive_docs_and_schema_are_not_served(
+    client_primary: AsyncClient, path: str
+) -> None:
+    """What HRServ exposes must not depend on the tunnel's path rules."""
+    r = await client_primary.get(path)
+    assert r.status_code == 404

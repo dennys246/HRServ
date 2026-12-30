@@ -1,4 +1,4 @@
-"""Mint a new API key: print the plaintext once and store the argon2 hash.
+"""Mint a new API key: print the plaintext once and store its SHA-256.
 
 The plaintext leaves this process on stdout exactly once — capture it into a
 password manager immediately, because it is never recoverable from the database.
@@ -16,7 +16,7 @@ import sys
 
 import asyncpg
 
-from hrserv.auth import generate_secret, hash_secret
+from hrserv.auth import fingerprint_secret, generate_secret
 from hrserv.config import load_settings
 from hrserv.db import close_pool, create_pool, insert_api_key
 
@@ -59,7 +59,7 @@ async def _mint(label: str, scopes: list[str]) -> str:
             await insert_api_key(
                 pool,
                 label=label,
-                key_hash=hash_secret(plaintext),
+                key_sha256=fingerprint_secret(plaintext),
                 scopes=scopes,
             )
         except asyncpg.UniqueViolationError as e:

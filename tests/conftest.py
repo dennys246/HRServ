@@ -18,7 +18,7 @@ import asyncpg
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from hrserv.auth import generate_secret, hash_secret
+from hrserv.auth import fingerprint_secret, generate_secret
 from hrserv.config import NodeRole, Settings
 from hrserv.db import close_pool, create_pool, insert_api_key
 from hrserv.main import create_app
@@ -80,7 +80,9 @@ async def seeded_key(pool: asyncpg.Pool) -> tuple[str, str]:
     """Insert a fresh API key, return (label, plaintext_secret)."""
     label = "test-frontend"
     secret = generate_secret()
-    await insert_api_key(pool, label=label, key_hash=hash_secret(secret), scopes=["ingest"])
+    await insert_api_key(
+        pool, label=label, key_sha256=fingerprint_secret(secret), scopes=["ingest"]
+    )
     return label, secret
 
 
