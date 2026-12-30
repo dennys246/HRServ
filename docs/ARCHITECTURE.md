@@ -149,6 +149,6 @@ See also:
 - `docs/OPERATIONS.md` — day-to-day
 - `docs/KEY_ROTATION.md` — API key lifecycle
 - `docs/FAILOVER.md` — manual failover (read its status banner first)
-- `docs/BACKUP_RESTORE.md` — backup story (not yet wired)
+- `docs/BACKUP_RESTORE.md` — backups and restore (job not installed yet)
 - `docs/SHADOW_WINDOW.md` — historical: the pre-cutover validation period
 - `docs/FOLLOWUPS.md` — deferred items

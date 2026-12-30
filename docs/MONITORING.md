@@ -40,6 +40,22 @@ Setup (UptimeRobot example):
 Result: 5+ minutes of downtime → email/SMS. Resolves itself when health
 returns.
 
+## The upload route
+
+`/healthz` can also be green while the tunnel blocks uploads: that is what happened until
+2026-12-29. Without credentials, `https://api.hrfunc.org/upload_json` must answer **403**
+(Cloudflare Access). A 302 means Access has lost its service-token policy. A 403 doesn't
+prove the tunnel route works, because Access answers first, so after any change to the
+tunnel also send a test upload through hrfunc.org.
+
+## Backup heartbeat
+
+The nightly backup requests `BACKUP_PING_URL` only after every copy is verified. Use a
+monitor that alerts when the request does NOT arrive (healthchecks.io, or a "heartbeat"
+monitor in BetterStack or UptimeRobot): expect one every 24 hours, with 3 hours' grace, and
+send it to the same contacts as PROD. The URL works like a password, so keep it in
+`backup.env`, not here. Setup: `docs/BACKUP_RESTORE.md`.
+
 ## Per-node monitors — added 2026-07-15
 
 The production monitor above watches `api.hrfunc.org`, i.e. **whichever
@@ -139,8 +155,7 @@ Alert: peer node not shown as online.
 
 Node keys expire after 180 days by default, which drops the node off the
 tailnet. Every node should show expiry disabled in
-https://login.tailscale.com/admin/machines. jib-jab's was due to expire
-~2026-11-07; if that wasn't disabled first, it needs `sudo tailscale up`.
+https://login.tailscale.com/admin/machines.
 
 ### Cloudflare tunnel health
 

@@ -22,6 +22,9 @@ throwaway database such a name and never name a real one that way.
 other's rows and fail with deadlocks or missing keys. For parallel runs, create a
 second database such as `hrserv_b_test` and apply `migrations/0001_init.sql` to it.
 
+**Backup tests** also need `age`, `rsync` and Postgres 16's `pg_dump` and `pg_restore` on
+your PATH. Without them they skip locally and fail in CI.
+
 ## CI
 
 The GitHub Actions workflow (`.github/workflows/ci.yml`) spins up a Postgres

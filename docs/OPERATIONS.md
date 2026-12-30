@@ -194,13 +194,10 @@ Common fixes:
 
 ### Symptom: uploads succeed but `hrf_submissions` doesn't grow
 
-**Check Cloudflare Access first, because this one loses uploads.** If the
-`hrserv-upload` Access app has no Service Auth policy, or stops accepting the token,
-Cloudflare can answer with a 302 to its login page. hrfunc-web follows the redirect, gets
-the login page's 200, and tells the researcher the upload succeeded. Recover the
-files from the submission notification emails, which carry a full copy (sent only if
-SMTP is configured). Tracked in `docs/FOLLOWUPS.md` §"hrfunc-web reports success after a
-redirect".
+Since 2026-12-30 hrfunc-web reports success only when HRServ answers 200 with
+`"ok": true`, and doesn't follow redirects. Older uploads could be reported as stored when
+they weren't. Recover those from the submission notification emails, which carry a full
+copy (sent only if SMTP was configured).
 
 Otherwise the frontend is probably talking to a different backend or node than
 the one you are looking at:
@@ -350,8 +347,8 @@ For these, follow the dedicated runbook:
   `dc down && dc up -d` (preserves named volumes).
 - The primary is unreachable / dead → `docs/FAILOVER.md`. Read its status
   banner: with no replica, recovery means standing up a fresh primary.
-- Need to restore from backup → `docs/BACKUP_RESTORE.md` (caveat: no
-  backups wired yet).
+- Need to restore from backup → `docs/BACKUP_RESTORE.md` (caveat: not
+  installed yet).
 
 ## Render-side ops
 
@@ -371,7 +368,9 @@ The hrfunc-web service runs on Render:
   | 400 | The JSON was rejected; the body says why |
   | 413 | Over 5 MB once the envelope is added |
   | 503 `Node is not the write primary` | The node is running as a replica (see that symptom above) |
-  | 302 | **Never logged as a rejection.** It shows up as a success; see "uploads succeed but" above |
+  | 302 | Cloudflare Access sent the upload to its login page: the `hrserv-upload` app has no Service Auth policy, or stopped accepting the token |
+  | 404 | The tunnel's route for `api.hrfunc.org` doesn't cover `/upload_json` (it must be `^/(healthz\|upload_json)$`) |
+  | 200 | Something other than HRServ answered: the body had no `"ok": true`. Check `HRFUNC_UPLOAD_URL` |
 - **Events** → most recent deploy commit hash and status
 - **Shell** (paid plans only) → check that a variable's bytes match, as in
   `docs/KEY_ROTATION.md`
@@ -402,7 +401,7 @@ The hrfunc-web service runs on Render:
 | Postgres data | named volume `hrserv_pg_data_primary` |
 | `.env` (gitignored) | `/opt/hrserv/docker/.env` |
 | Safety dump of the unused legacy DB (hrserv-1) | `/var/backups/legacy-hrfuncdb/` |
-| Production backups | Not wired; see `docs/BACKUP_RESTORE.md` |
+| Production backups (not installed yet) | `~/.hrserv/backups/nightly` on the primary, `~/hrserv-backups/nightly` on each peer |
 | Cloudflare tunnel UUID | `4af4fd9c-0510-447d-b1a1-ec9704969988` (hrserv-1) |
 | Cloudflare team URL | `maxim-mini.cloudflareaccess.com` |
 | Tailscale IP for hrserv-1 | `100.91.182.4` |

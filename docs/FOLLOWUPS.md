@@ -126,36 +126,21 @@ upload. See `docs/MONITORING.md`.
 
 **Resolve when:** next time anyone opens the UptimeRobot dashboard (5 minutes).
 
-## Backups not yet wired (DR exposure)
+## Backups not yet installed (DR exposure)
 
 **Where:** the current primary, `big-mac-mini`.
 
-**Symptom:** One node, one disk, no working backup job, no peer, no B2. Disk
-failure loses every submission stored since 2026-07-15. No other database has
-them; the frontend's notification emails carry a best-effort copy.
+**Symptom:** One node, one disk, no backup job running. Disk failure loses every
+submission stored since 2026-07-15. No other database has them; the frontend's
+notification emails carry a best-effort copy.
 
 **Why deferred:** It shouldn't have been. This was a cutover blocker, and the
 cutovers on 2026-05-14 and 2026-07-15 went ahead without it: the first because the
 legacy site's internet was failing, the second because jib-jab was down.
 
-**Resolve when:** OVERDUE; do this before other feature work. Needs the macOS port
-below, a B2 repository, a schedule, and a passed restore drill
-(`docs/BACKUP_RESTORE.md`).
-
-## Tailscale key expiry on hrserv-1 (deadline 2026-11-07)
-
-**Where:** Tailscale admin console for `jib-jab` machine.
-
-**Symptom:** Default 180-day key expiry will drop the box from the tailnet
-~2026-11-07. Postgres becomes unreachable from any future replica;
-cross-node backup ship breaks silently.
-
-**Why deferred:** Easy to fix (single click in tailnet admin); easy to
-forget. Tracking here so we don't.
-
-**Resolve when:** PAST DUE; state unknown. Check it when reviving jib-jab. Admin console
-→ machines → jib-jab → "Disable key expiry". Repeat for hrserv-2 when it
-joins.
+**Resolve when:** OVERDUE; do this before other feature work. The script and its launchd
+job exist since 2026-12-29. What remains is the setup in `docs/BACKUP_RESTORE.md` on the
+primary and two peers, a heartbeat monitor, and a passed restore drill.
 
 ## Render dashboard config drift
 
@@ -178,21 +163,19 @@ requires manual audit.
 dashboard, verify both Access apps show "Policies assigned: 1"; verify
 tunnel UUID matches; verify Render env vars by name (don't need values).
 
-## hrfunc-web reports success after a redirect
+## hrfunc-web can store an upload twice
 
-**Where:** `hrfunc-web/app.py`, `forward_to_backend` and the status check after it.
+**Where:** `hrfunc-web/app.py`, `forward_to_backend` (10-second timeout).
 
-**Symptom:** `requests.post` follows redirects and the frontend checks only for status
-200. If Cloudflare Access redirects to its login page (seen in Phase 2b, when an
-Access app had no policy), the POST becomes a GET of that page, which returns 200.
-The researcher sees success and nothing is stored. Found by review 2026-12-29 and
-reproduced against a local stub, not seen in production.
+**Symptom:** If HRServ stores an upload but answers after 10 seconds, the frontend
+reports a failure. The researcher retries, the retry gets a new `stored_filename`, and
+the submission is stored twice. Not seen in production.
 
-**Why deferred:** The fix belongs in the hrfunc-web repo.
+**Why deferred:** The fix belongs in the hrfunc-web repo, and a duplicate is easier to
+repair than a loss.
 
-**Resolve when:** the next hrfunc-web change, and before any Cloudflare Access change.
-Pass `allow_redirects=False` and require `"ok": true` in the JSON body, with a test for
-each.
+**Resolve when:** duplicates appear (same `content_sha256` or study and size, minutes
+apart), or the next hrfunc-web change to uploads.
 
 ## Connection-pool exhaustion under burst
 
@@ -476,11 +459,10 @@ ifupdown). macOS uses launchd and doesn't have any of those.
 
 **Resolve when:** the reboot drill in `deploy/launchd/README.md` §Verify
 passes twice consecutively on the Mac Mini. Until then the draft is
-UNVALIDATED on real hardware. Two more things are explicitly deferred to
-promotion time (both listed in `docs/FAILOVER.md` §"macOS/Colima notes"):
+UNVALIDATED on real hardware. One more thing is explicitly deferred to
+promotion time (listed in `docs/FAILOVER.md` §"macOS/Colima notes"):
 the `tailscale serve` + pg_hba trade-off documented in
-`deploy/launchd/README.md` §"Postgres over the tailnet on macOS", and the
-backup.sh macOS port (separate entry below).
+`deploy/launchd/README.md` §"Postgres over the tailnet on macOS".
 
 ## cloudflared boot race audit
 
@@ -521,26 +503,6 @@ to each doc with a one-line description. Cross-link from CLAUDE.md too.
 every doc (added the launchd README and NETWORK_TROUBLESHOOTING, removed
 stale status annotations) as part of the multi-OS setup docs pass.
 
-## Tailscale key expiry calendar reminder
-
-**Where:** jib-jab's Tailscale node key, deadline ~2026-11-07.
-
-**Symptom if expired:** `tailscale wait` (now installed via the
-docker.service drop-in) blocks until `TimeoutStartSec=120` fires,
-docker.service fails, hrserv.service fails, no HRServ until manual
-intervention. The 120s bound makes this a clean failure (not infinite
-hang) but it's still an outage.
-
-**Why deferred:** Calendar item, not code.
-
-**Resolve when:** Calendar reminder for 2026-10-15 to either:
-1. Disable key expiry in Tailscale admin (preferred for servers), or
-2. Manually re-auth jib-jab via `sudo tailscale up`.
-
----
-
-# Added 2026-07-15 — surfaced by the macOS boot-chain parallel review
-
 ## promote_replica.sh cannot actually promote
 
 **Where:** `scripts/promote_replica.sh:92` and `:98`, plus the literal
@@ -570,28 +532,6 @@ trusts the runbook in the meantime.
 **Resolve when:** before a replica starts streaming. (The Mini became primary on
 2026-07-15 as a fresh standup, so this was bypassed, not fixed.) Hard blocker for
 any real failover.
-
-## backup.sh is Linux-only
-
-**Where:** `scripts/backup.sh` (`shred -u`; `/var/backups/hrserv` and
-`/var/log` paths; cron scheduling assumption).
-
-**Symptom:** If run on a macOS primary as-is: `shred` doesn't exist on
-macOS, so `set -euo pipefail` aborts mid-script — after the plaintext dump
-is written but before the rsync (peer) and restic (B2) legs. From cron
-that's zero off-site copies, silently, plus an un-shredded plaintext dump
-left on disk every night.
-
-**Why deferred:** Written while the Mini was meant to be a replica. It became the
-primary on 2026-07-15, so there is now no node where this script both works and
-matters. Receiving cross-shipped dumps on
-the Mini needs no porting (Remote Login + a writable `PEER_DIR` — see
-NEW_NODE_SETUP Step 12).
-
-**Resolve when:** OVERDUE; part of "Backups not yet wired" above. Port sketch: replace `shred -u` with `rm -P` (or
-brew `gshred`), move paths to operator-writable locations, schedule via
-launchd `StartCalendarInterval` instead of cron, then re-run the
-`BACKUP_RESTORE.md` restore drill from the Mac.
 
 ## replica.conf's primary_conninfo env-expansion comment is false
 

@@ -186,13 +186,15 @@ this IS a weaker in-database restriction than the Linux setup. Alternatives
 unacceptable — evaluate BEFORE a promotion window, never in a hurry during
 failover. `docs/FAILOVER.md` §"macOS/Colima notes" carries the checklist
 (this pg_hba decision, the `COMPOSE_ROLE_FILE` flip, the always-pair-the-
-override rule, and the backup.sh port).
+override rule, and moving the backup job).
 
 ## Files
 
 - `com.hrfunc.colima.plist` / `com.hrfunc.hrserv.plist` — daemon definitions
   (repo copies keep the `REPLACE_WITH_OPERATOR_USER` placeholder; the
   installer renders it)
+- `com.hrfunc.backup.plist` — runs `scripts/backup.sh` nightly; installed only where
+  `~/.hrserv/backup.env` exists, i.e. on the primary (`docs/BACKUP_RESTORE.md`)
 - `bin/colima-up.sh` — tailnet wait + `colima start --foreground --activate=false`
 - `bin/hrserv-up.sh` — dockerd wait + clean `compose down && up -d`; role
   compose file is selected by `COMPOSE_ROLE_FILE` at the top of the script.

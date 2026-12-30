@@ -42,11 +42,14 @@ like 2026-07-15 — the flow is shorter:
    (macOS: plus the override; set `COMPOSE_ROLE_FILE` in
    `deploy/launchd/bin/hrserv-up.sh` accordingly).
 2. Step 8 (tunnel) — and this node DOES get the `api.hrfunc.org` public
-   hostname (all paths → `http://hrserv:8000`) plus its per-node
+   hostname (path `^/(healthz|upload_json)$` → `http://hrserv:8000`) plus its per-node
    `<node>.hrfunc.org` healthz hostname. DNS CNAMEs target the tunnel's
    **UUID** (`<uuid>.cfargotunnel.com`) — a wrong UUID is Cloudflare error
-   1016.
+   1016. The path must include `upload_json`: until 2026-12-29 the live route allowed
+   only `healthz`, so every upload got a 404 while monitoring stayed green.
 3. Step 9 + 9.5 (bring-up + boot chain + reboot drills).
+   **Restoring a backup? Stop here** and follow `docs/BACKUP_RESTORE.md` §"Restore for
+   real": it brings back the existing key, and would delete one minted now.
 4. Mint the frontend's key: `dc exec hrserv hrserv-mint-key --label
    render-frontend`, then set `HRFUNC_API_KEY` on Render (hrfunc-web).
 5. Smoke-test a real upload through hrfunc.org; unpause/point the
@@ -64,8 +67,8 @@ For the long-form history of the first Linux node, see
 |---|---|---|
 | Purpose | Validate replication mechanics before production stakes | Real DR for the current primary |
 | Data | Non-canonical; can be wiped + rebuilt freely | Canonical from the moment it catches up |
-| Location | Same building as the primary OK | MUST be different building/site |
-| Backup leg | Doesn't count toward triple-copy | Counts toward triple-copy |
+| Location | Same building as the primary OK | At least one must be in a different building/site |
+| Receives backups | Not needed | Yes (Step 12) |
 | When deleted | When prod replica arrives | Never (or when retired) |
 
 > **Replicating from a macOS primary?** Settle this before Step 4. Its Postgres listens
@@ -571,22 +574,14 @@ docker compose -f docker/docker-compose.replica.yml exec hrserv \
 
 ## Step 12 — Backups (if this is a production replica)
 
-For a test replica, skip — backups stay on the primary + B2 only.
+For a test replica, skip.
 
-For a production replica:
-1. Set up Backblaze B2 (or your chosen off-site) per
-   `docs/BACKUP_RESTORE.md` — create the bucket, mint app keys, populate
-   `RESTIC_REPOSITORY` env on the primary.
-2. Configure `scripts/backup.sh` to cross-ship dumps from the primary to this
-   node over Tailscale, and schedule it on the primary (cron on Linux).
-   If this node is a Mac: enable Remote Login (System Settings → Sharing)
-   so the primary can rsync in, and create a `PEER_DIR` the operator owns.
-   Note `backup.sh` itself is Linux-only today and must be ported before
-   it ever RUNS ON a Mac node (see `docs/FOLLOWUPS.md` §"backup.sh is
-   Linux-only") — receiving dumps is fine.
-3. **Run the restore drill** on a scratch container per
-   `BACKUP_RESTORE.md` §"Restore drill". Until this drill succeeds,
-   backups don't count.
+Backups run on the primary and are copied to its peers, so a replica only receives them.
+To make this node a peer, follow `docs/BACKUP_RESTORE.md` §Setup, step 2, and add it to
+`BACKUP_PEERS` on the primary. Its instructions assume Linux: macOS has no `rrsync`.
+
+At least one peer must be at a different site from the primary. Until the restore drill
+has passed, backups don't count.
 
 ## Step 13 — Update memory + docs
 

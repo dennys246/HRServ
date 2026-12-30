@@ -1,151 +1,186 @@
 # HRServ backup and restore runbook
 
-> **🚨 STATUS (docs checked 2026-12-29): NOT WIRED UP on the current primary.**
-> HRServ is the only receiver, so losing the primary's disk loses the only
-> database holding the submissions. hrfunc-web also emails each one, with the full
-> JSON attached, to the address in its `SUBMISSIONS_NOTIFY_EMAIL`. That is best-effort
-> (it needs SMTP configured, and send failures are only logged), so treat it as a
-> last resort, not a backup.
+> **STATUS (2026-12-29): the job is written and tested, but NOT INSTALLED on the
+> primary.** Until the setup below is done and a drill is logged, losing the
+> primary's disk loses the only database holding the submissions. hrfunc-web also
+> emails each one, with the full JSON attached, but that is best-effort: a last
+> resort, not a backup.
 >
-> - `scripts/backup.sh` does not work on macOS, and the primary is a Mac: it calls
->   `shred`, which macOS lacks, so it stops before any off-site copy and leaves
->   an unencrypted dump behind. See `docs/FOLLOWUPS.md` §"backup.sh is Linux-only".
-> - No replica is running to ship to, and there is no record of a Backblaze B2
->   repository being set up.
->
-> The rest of this document describes the TARGET state. When backups run and a
-> restore drill has passed, replace this banner with the date of that drill.
+> When the first drill passes, replace this banner with its date.
 
-Backups will exist in three places (local node, peer node, Backblaze B2). A backup
-you haven't restored is not a backup — the drill described here is mandatory
-before backups count as working, and should be re-run quarterly.
+Every night the primary writes one encrypted dump and copies it to each peer:
 
-## Backup configuration
+| Copy | Where | Protects against | Kept |
+|---|---|---|---|
+| Local | the primary | a bad migration, an accidental delete | 30 days |
+| Nearby peer | another machine at the primary's site | the primary failing | 365 days |
+| Off-site peer | a machine at another site | losing the site | 365 days |
 
-`scripts/backup.sh` runs nightly on each node via cron. It:
+Replication is not a backup: a replica repeats a delete within seconds. Run both.
 
-1. Runs `pg_dump --format=custom` against the local Postgres.
-2. Encrypts the dump with `age` (recipients listed in `AGE_RECIPIENTS`).
-3. Copies the encrypted file to the peer node via `rsync` over Tailscale.
-4. Pushes the encrypted file to Backblaze B2 via `restic backup`.
-5. Prunes local copies older than 30 days.
+How it behaves (`scripts/backup.sh`):
 
-Cron entry (each node):
-```
-15 3 * * * /opt/hrserv/scripts/backup.sh >>/var/log/hrserv-backup.log 2>&1
-```
+- The dump is encrypted with `age` as it streams, so plaintext never reaches a disk.
+  The primary needs only the public key and can't read its own backups.
+- Each copy is checked against the original's checksum. One failed peer doesn't stop the
+  others, but the run fails.
+- The heartbeat URL is requested only after every copy is verified, so a missed, failed or
+  partial backup all look the same to the monitor: silence.
+- If there are fewer submissions than at the last good backup, the dump is still made and
+  copied, but the run fails and local pruning stops. Nothing in HRServ deletes submissions, so
+  find out why. If it was intended, delete `last-good-count` in the local backup folder.
+- It refuses to run on a replica.
 
-Required env, set in `/etc/default/hrserv-backup`:
-```
-PGHOST=postgres
-PGPORT=5432
-PGUSER=hrserv
-PGPASSWORD=<from password manager>
-PGDATABASE=hrserv
+## Setup
 
-AGE_RECIPIENTS=age1...,age1...   # public keys for both operators' offline-stored private keys
-
-PEER_HOST=hrserv-2.tailnet.ts.net   # peer hostname; flip when running this script on the peer
-PEER_DIR=/var/backups/hrserv/from-hrserv-1
-
-RESTIC_REPOSITORY=b2:hrserv-backups:/hrserv-1   # one path per machine identity
-RESTIC_PASSWORD=<repo passphrase>
-B2_ACCOUNT_ID=<keyId>
-B2_ACCOUNT_KEY=<applicationKey>
-```
-
-## Restore drill — DO THIS BEFORE GOING LIVE
-
-Goal: prove the entire chain — encrypted dump → decrypt → restore → row count check.
-You will run this against a **scratch container** so you can't damage production data.
-
-### Step 1 — bring up a scratch Postgres
-
-On a shared macOS host (big-mac-mini), prefix the `docker` commands in this
-drill with `--context colima` (or export `DOCKER_CONTEXT=colima` for the
-session) — the host's current Docker context may belong to a co-tenant.
+### 1. Create the encryption key (once, NOT on a server)
 
 ```bash
+age-keygen -o hrserv-backup.key     # prints the public key, age1...
+```
+
+Keep it in at least two places that are neither the primary nor a peer, one of them
+offline. Lock any copy that travels, such as one on a flash drive, with a passphrase
+(`age -p -o hrserv-backup.key.age hrserv-backup.key`; `age -d -i` accepts the locked file).
+Check that each stored copy can decrypt something. **Without this key no backup can be
+restored**, and nobody can recover it. For extra safety, create a second key, store it
+elsewhere, and list both public keys in `AGE_RECIPIENTS`: either one can then restore.
+
+### 2. On each peer (Linux)
+
+Dumps arrive in `incoming`. The peer then moves them to `nightly`, where the primary's key
+can't reach them. Create both, and copy in the script that does the moving:
+
+```bash
+mkdir -p ~/hrserv-backups/incoming ~/hrserv-backups/nightly && chmod -R go= ~/hrserv-backups
+# from a checkout of this repository:
+scp scripts/backup_archive.sh <peer>:hrserv-backups/
+```
+
+Add one line to `~/.ssh/authorized_keys` (`rrsync` ships with Debian's and Ubuntu's rsync):
+
+```
+command="/usr/bin/rrsync -wo -no-del /home/<operator>/hrserv-backups/incoming",restrict ssh-ed25519 AAAA... hrserv-backup
+```
+
+With that line the primary can only add or overwrite files in `incoming`: no reading,
+deleting or shell. Someone who took over the primary could spoil the latest dump or send bad
+ones, but not touch the history. Don't add `-no-overwrite`: it makes the checksum comparison
+skip existing files, so a damaged copy would pass.
+
+In the operator's crontab (`crontab -e`), move the dumps and prune old ones every hour.
+It keeps 365 days, and always the newest 30 whatever their age:
+
+```
+30 * * * * /bin/bash $HOME/hrserv-backups/backup_archive.sh $HOME/hrserv-backups >> $HOME/hrserv-backups/archive.log 2>&1
+```
+
+### 3. On the primary
+
+```bash
+brew install age                                              # Linux: apt install age
+ssh-keygen -t ed25519 -N '' -C hrserv-backup -f ~/.ssh/hrserv_backup
+```
+
+The key has no passphrase because nobody is there at 03:15; the peers' `rrsync` line is
+what limits it. Put its `.pub` in the line above, then accept each peer's host key
+once by hand: `ssh -i ~/.ssh/hrserv_backup <peer>`. The connection itself is refused; that is
+expected.
+
+Create `~/.hrserv/backup.env` with mode 600:
+
+```bash
+AGE_RECIPIENTS="age1..."
+# "/" is the folder named in the peer's rrsync line. End each one with a slash.
+BACKUP_PEERS="<nearby-peer>:/ <off-site-peer>:/"
+BACKUP_SSH_KEY="$HOME/.ssh/hrserv_backup"
+BACKUP_PING_URL="https://..."          # docs/MONITORING.md, "Backup heartbeat"
+```
+
+Run it once by hand and read the output: `/opt/hrserv/scripts/backup.sh`. Then schedule it:
+
+- **macOS:** `sudo /opt/hrserv/deploy/launchd/install.sh`, then
+  `sudo launchctl bootstrap system /Library/LaunchDaemons/com.hrfunc.backup.plist`. Loading it
+  starts nothing until 03:15. Log: `/opt/hrserv/logs/launchd-backup.log`.
+- **Linux:** in the operator's crontab. The log must be somewhere the operator can write:
+  if cron can't open it, the job never starts and says nothing.
+  ```
+  15 3 * * * /opt/hrserv/scripts/backup.sh >> $HOME/.hrserv/backup.log 2>&1
+  ```
+
+Then do the drill.
+
+### After a failover
+
+1. **Stop it on the old primary for good**, before it next boots as anything else. An old
+   primary that keeps running alone would send stale dumps, and its heartbeat would hide that
+   the new primary has none.
+   - macOS: `mv ~/.hrserv/backup.env ~/.hrserv/backup.env.retired`, then
+     `sudo launchctl bootout system/com.hrfunc.backup` and
+     `sudo rm /Library/LaunchDaemons/com.hrfunc.backup.plist`. `bootout` alone lasts only until
+     the next boot.
+   - Linux: move `backup.env` aside the same way and remove the cron line.
+   - If you can't reach it, remove its key from each peer's `authorized_keys`.
+2. **Set up step 3 on the new primary with a new heartbeat URL**, so that the old one can't
+   answer for it. It needs its own SSH key in each peer's `authorized_keys`.
+3. **Choose its peers again.** The new primary can't be its own peer, and one peer must still
+   be at a different site from it. A Mac can't be a peer (macOS has no `rrsync`).
+
+## Restore drill
+
+Do this before trusting the backups, then every quarter. Use the off-site copy, and a
+machine that has the private key: neither the primary nor a peer.
+
+```bash
+mkdir -m 700 drill && cd drill
+scp <off-site-peer>:hrserv-backups/nightly/<newest file> latest.dump.age
+age -d -i <path to the private key> -o latest.dump latest.dump.age
+
 docker run --rm -d --name pg-restore-drill \
-    -e POSTGRES_PASSWORD=drill \
-    -e POSTGRES_DB=hrserv_restore_drill \
-    -p 55433:5432 \
-    postgres:16
+    -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=drill postgres:16
+until docker exec pg-restore-drill pg_isready -h 127.0.0.1; do sleep 1; done
+docker exec -i pg-restore-drill pg_restore -U postgres -d drill \
+    --no-owner --no-privileges --exit-on-error < latest.dump
 ```
 
-### Step 2 — fetch the latest dump
+Use the container's `pg_restore`, as above. A newer one from your own machine sends settings
+that Postgres 16 rejects.
 
-From B2 (most realistic — proves the off-site copy works):
-```bash
-export RESTIC_REPOSITORY=b2:hrserv-backups:/hrserv-1
-export RESTIC_PASSWORD=...
-export B2_ACCOUNT_ID=...
-export B2_ACCOUNT_KEY=...
+Run this against both the drill (`docker exec -it pg-restore-drill psql -U postgres drill`)
+and the primary:
 
-mkdir -p /tmp/restore-drill && cd /tmp/restore-drill
-restic restore latest --target . --include '*.sql.age'
-```
-
-### Step 3 — decrypt
-
-```bash
-age --decrypt --identity ~/.age/operator.key \
-    --output hrserv.sql \
-    /tmp/restore-drill/var/backups/hrserv/hrserv-*.sql.age
-```
-
-### Step 4 — restore into the scratch DB
-
-```bash
-pg_restore --no-owner --no-privileges \
-    --host 127.0.0.1 --port 55433 \
-    --username postgres --dbname hrserv_restore_drill \
-    /tmp/restore-drill/hrserv.sql
-```
-
-### Step 5 — verify
-
-Compare counts against production. Run on production primary:
 ```sql
-SELECT count(*), min(uploaded_at), max(uploaded_at) FROM hrf_submissions;
+SELECT count(*), max(id), max(uploaded_at),
+       md5(string_agg(md5(content::text), '' ORDER BY id)) FROM hrf_submissions
+WHERE uploaded_at <= '<the drill database''s max(uploaded_at)>';
 ```
 
-Run on the scratch DB:
-```bash
-psql -h 127.0.0.1 -p 55433 -U postgres -d hrserv_restore_drill \
-    -c "SELECT count(*), min(uploaded_at), max(uploaded_at) FROM hrf_submissions;"
-```
-
-The scratch counts should be **less than or equal to** production (the dump was taken
-before the most recent inserts). Time deltas should match.
-
-### Step 6 — spot-check a payload
-
-```bash
-psql -h 127.0.0.1 -p 55433 -U postgres -d hrserv_restore_drill \
-    -c "SELECT content->'_hrf_submission' FROM hrf_submissions ORDER BY uploaded_at DESC LIMIT 1;"
-```
-
-The `_hrf_submission` envelope should be present and parseable.
-
-### Step 7 — clean up
+Every column must match. Then clean up, because the folder holds submitters' emails in
+plain text:
 
 ```bash
 docker rm -f pg-restore-drill
-rm -rf /tmp/restore-drill
+cd .. && rm -r drill
 ```
 
-Record the drill date and any deltas in `docs/drill-log.md` (create the file the
-first time; append after each drill).
+Record the date and result in `docs/drill-log.md` (create it the first time).
 
-## Restore for real (disaster scenario)
+## Restore for real
 
-The procedure is the same as the drill, but:
-- Restore into the production Postgres on the surviving node (whichever of hrserv-1/hrserv-2 is still up during failover).
-- Run after `promote_replica.sh` and DNS cutover, so writes can resume in parallel with
-  the restore catching up older data.
-- If both nodes are gone: stand up a fresh Postgres on whatever box is available, restore
-  there, point `api.hrfunc.org` at a brand-new tunnel terminating on that box.
+First keep whatever is left of the damaged database, if you can still reach it.
 
-In all cases, after restore: run `scripts/mint_key.py` to issue a new API key and tell
-the Flask frontend operator to set it as `HRFUNC_API_KEY` on Render.
+1. Stand up a primary (`docs/NEW_NODE_SETUP.md`, Path B, steps 1 to 3 only), or use the
+   surviving one. **Don't mint a key or change Render:** the restore replaces the key table,
+   so it would delete a new key and bring back the one Render already has. Stop the app so
+   nothing writes during the restore: `dc stop hrserv`.
+2. Decrypt the newest good dump on the machine that has the private key and copy it over.
+3. Restore. This **replaces** both tables, so check that you are on the right node:
+   ```bash
+   dc exec -T postgres pg_restore -U postgres -d hrserv \
+       --clean --if-exists --exit-on-error --single-transaction < latest.dump
+   ```
+4. `dc start hrserv`, check `/healthz`, and send one test upload.
+5. Delete the decrypted dump.
+
+If the old key may have leaked, rotate it now, after the restore (`docs/KEY_ROTATION.md`).
+Submissions made after the dump are only in the notification emails.

@@ -27,8 +27,8 @@ class HRFSubmissionMeta(BaseModel):
 class IngestResponse(BaseModel):
     """Success response from POST /upload_json.
 
-    The frontend only inspects the HTTP status code, but logs the body during
-    shadow-mode validation. Keep this shape stable.
+    The frontend tells the researcher their upload was stored only if it gets a
+    200 with `"ok": true`. Changing either makes every upload look failed.
     """
 
     ok: bool = Field(default=True)

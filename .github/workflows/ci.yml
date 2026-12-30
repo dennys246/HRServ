@@ -33,7 +33,9 @@ jobs:
         run: uv run mypy hrserv
 
   test:
-    runs-on: ubuntu-latest
+    # Its Postgres client is 16, like the server. pg_restore 17+ sends settings that
+    # Postgres 16 rejects.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16
@@ -69,6 +71,9 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y postgresql-client
           psql "$DATABASE_URL" -f migrations/0001_init.sql
+
+      - name: Install backup test tools
+        run: sudo apt-get install -y age rsync
 
       - name: pytest
         run: uv run pytest -v
