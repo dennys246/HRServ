@@ -70,6 +70,9 @@ services:
       NODE_ROLE: primary
       MAX_UPLOAD_BYTES: "5242880"
       REQUIRE_CF_ACCESS_HEADERS: "true"
+      # Both are needed to verify the Access token; hrserv refuses to start without them.
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       LOG_LEVEL: INFO
     networks:
       - internal

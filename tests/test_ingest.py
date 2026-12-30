@@ -10,6 +10,8 @@ import asyncpg
 import pytest
 from httpx import AsyncClient
 
+from tests.access_tokens import FakeAccess
+
 pytestmark = pytest.mark.integration
 
 
@@ -102,22 +104,100 @@ async def test_missing_cf_access_headers_returns_401_when_required(
     assert "cloudflare" in r.text.lower() or "access" in r.text.lower()
 
 
-async def test_cf_access_headers_present_passes_defense_in_depth(
+async def test_valid_cf_access_token_passes_defense_in_depth(
     client_cf_required: AsyncClient,
     seeded_key: tuple[str, str],
     sample_payload_bytes: bytes,
+    cloudflare: FakeAccess,
 ) -> None:
     _, secret = seeded_key
     r = await client_cf_required.post(
         "/upload_json",
-        headers={
-            "x-api-key": secret,
-            "Cf-Access-Authenticated-User-Email": "frontend@example.com",
-            "Cf-Access-Jwt-Assertion": "fake.jwt.here",
-        },
+        headers={"x-api-key": secret, "Cf-Access-Jwt-Assertion": cloudflare.token()},
         files=_multipart(sample_payload_bytes),
     )
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(
+    "access_headers",
+    [
+        {"Cf-Access-Jwt-Assertion": "fake.jwt.here"},
+        {"Cf-Access-Authenticated-User-Email": "frontend@example.com"},
+        {
+            "Cf-Access-Authenticated-User-Email": "frontend@example.com",
+            "Cf-Access-Jwt-Assertion": "fake.jwt.here",
+        },
+    ],
+    ids=["fake-token", "email-only", "both"],
+)
+async def test_made_up_cf_access_headers_are_refused_even_with_a_valid_api_key(
+    client_cf_required: AsyncClient,
+    seeded_key: tuple[str, str],
+    sample_payload_bytes: bytes,
+    pool: asyncpg.Pool,
+    access_headers: dict[str, str],
+) -> None:
+    """Anyone can send these header names. This exact request used to be accepted."""
+    _, secret = seeded_key
+    r = await client_cf_required.post(
+        "/upload_json",
+        headers={"x-api-key": secret, **access_headers},
+        files=_multipart(sample_payload_bytes),
+    )
+    assert r.status_code == 401
+    assert r.headers["content-type"].startswith("text/plain")
+    assert "cloudflare access" in r.text.lower()
+    assert await pool.fetchval("SELECT count(*) FROM hrf_submissions") == 0
+
+
+async def test_cf_access_token_for_another_application_is_refused(
+    client_cf_required: AsyncClient,
+    seeded_key: tuple[str, str],
+    sample_payload_bytes: bytes,
+    cloudflare: FakeAccess,
+) -> None:
+    """Signed by the right team, but for a different Access application."""
+    _, secret = seeded_key
+    token = cloudflare.token(aud=["some-other-application"])
+    r = await client_cf_required.post(
+        "/upload_json",
+        headers={"x-api-key": secret, "Cf-Access-Jwt-Assertion": token},
+        files=_multipart(sample_payload_bytes),
+    )
+    assert r.status_code == 401
+    assert r.text == "Cloudflare Access token is not valid"
+
+
+async def test_cf_access_is_checked_before_the_api_key(
+    client_cf_required: AsyncClient, sample_payload_bytes: bytes
+) -> None:
+    """Without a valid token, a caller learns nothing about API keys."""
+    r = await client_cf_required.post(
+        "/upload_json",
+        headers={"x-api-key": "not-a-real-secret", "Cf-Access-Jwt-Assertion": "fake.jwt.here"},
+        files=_multipart(sample_payload_bytes),
+    )
+    assert r.status_code == 401
+    assert "api key" not in r.text.lower()
+
+
+async def test_upload_is_refused_with_503_while_access_keys_cannot_be_fetched(
+    client_cf_required: AsyncClient,
+    seeded_key: tuple[str, str],
+    sample_payload_bytes: bytes,
+    cloudflare: FakeAccess,
+) -> None:
+    """Not knowing is not the same as the token being bad: say so, and let it in next time."""
+    _, secret = seeded_key
+    cloudflare.down = True
+    headers = {"x-api-key": secret, "Cf-Access-Jwt-Assertion": cloudflare.token()}
+    r = await client_cf_required.post(
+        "/upload_json", headers=headers, files=_multipart(sample_payload_bytes)
+    )
+    assert r.status_code == 503
+    assert r.headers["content-type"].startswith("text/plain")
+    assert "try again" in r.text.lower()
 
 
 async def test_oversize_content_length_returns_413(

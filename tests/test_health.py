@@ -101,7 +101,10 @@ async def test_healthz_cache_setting_reaches_the_app(pool: asyncpg.Pool, databas
     from hrserv.main import create_app
 
     settings = Settings(
-        database_url=database_url, node_role=NodeRole.PRIMARY, healthz_cache_seconds=0
+        database_url=database_url,
+        node_role=NodeRole.PRIMARY,
+        require_cf_access_headers=False,
+        healthz_cache_seconds=0,
     )
     app = create_app(settings=settings)
     app.state.pool = pool

@@ -18,10 +18,12 @@ import asyncpg
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from hrserv.access import AccessVerifier
 from hrserv.auth import fingerprint_secret, generate_secret
 from hrserv.config import NodeRole, Settings
 from hrserv.db import close_pool, create_pool, insert_api_key
 from hrserv.main import create_app
+from tests.access_tokens import AUDIENCE, TEAM_DOMAIN, FakeAccess
 from tests.db_guard import require_database_url, truncate_app_tables
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -60,7 +62,15 @@ def settings_with_cf_required(database_url: str) -> Settings:
         database_url=database_url,
         node_role=NodeRole.PRIMARY,
         require_cf_access_headers=True,
+        cf_access_team_domain=TEAM_DOMAIN,
+        cf_access_aud=AUDIENCE,
     )
+
+
+@pytest.fixture
+def cloudflare() -> FakeAccess:
+    """The signing keys the app under test trusts when the Access check is on."""
+    return FakeAccess()
 
 
 @pytest.fixture
@@ -97,7 +107,9 @@ def sample_payload_bytes(sample_payload: dict[str, Any]) -> bytes:
     return json.dumps(sample_payload).encode("utf-8")
 
 
-async def _make_client(settings: Settings, pool: asyncpg.Pool) -> AsyncIterator[AsyncClient]:
+async def _make_client(
+    settings: Settings, pool: asyncpg.Pool, cloudflare: FakeAccess | None = None
+) -> AsyncIterator[AsyncClient]:
     """Build a FastAPI app wired to the shared pool and a matching async client.
 
     Bypasses the lifespan handler so tests don't have to spin up/tear down a
@@ -107,6 +119,11 @@ async def _make_client(settings: Settings, pool: asyncpg.Pool) -> AsyncIterator[
     app = create_app(settings=settings)
     app.state.pool = pool
     app.state.settings = settings
+    if cloudflare is not None:
+        # Same team and application as the settings; only the key source is replaced.
+        app.state.access_verifier = AccessVerifier(
+            TEAM_DOMAIN, AUDIENCE, fetch_jwks=cloudflare.jwks
+        )
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -130,7 +147,7 @@ async def client_replica(
 
 @pytest.fixture
 async def client_cf_required(
-    settings_with_cf_required: Settings, pool: asyncpg.Pool
+    settings_with_cf_required: Settings, pool: asyncpg.Pool, cloudflare: FakeAccess
 ) -> AsyncIterator[AsyncClient]:
-    async for c in _make_client(settings_with_cf_required, pool):
+    async for c in _make_client(settings_with_cf_required, pool, cloudflare):
         yield c

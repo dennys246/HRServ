@@ -3,8 +3,8 @@
 Trust boundary for the entire HRFunc ecosystem. Three independent auth layers
 have to pass:
 
-1. Cloudflare Access service token  (validated at the edge — we only verify
-   that the JWT/email headers it injects are present, as defense in depth).
+1. Cloudflare Access service token  (validated at the edge; here the token
+   Access signs for the request is verified too, as defense in depth).
 2. App-level `x-api-key`, looked up in the api_keys table.
 3. Body validation: size, JSON shape, `_hrf_submission` envelope.
 
@@ -33,6 +33,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
+from hrserv.access import AccessKeysUnavailableError, AccessTokenInvalidError, AccessVerifier
 from hrserv.auth import authenticate
 from hrserv.config import NodeRole
 from hrserv.db import SubmissionConflictError, SubmissionInsert, insert_submission
@@ -83,17 +84,39 @@ async def upload_json(request: Request) -> PlainTextResponse | IngestResponse:
     if settings.node_role != NodeRole.PRIMARY:
         return await _refuse_unread(request, body_limit, 503, "Node is not the write primary")
 
-    # Defense in depth: Cloudflare Access should have injected its identity
-    # headers. If they're missing, either the policy is misconfigured or the
-    # request bypassed Access entirely. Allow disabling for local dev only.
-    if settings.require_cf_access_headers and not (
-        headers.get("Cf-Access-Authenticated-User-Email") or headers.get("Cf-Access-Jwt-Assertion")
-    ):
-        logger.warning(
-            "Rejecting upload: missing Cloudflare Access headers (CF-Connecting-IP=%r)",
-            cf_connecting_ip,
-        )
-        return await _refuse_unread(request, body_limit, 401, "Cloudflare Access headers missing")
+    # Defense in depth: Cloudflare Access signs a token for every request it lets
+    # through. A request without a valid one did not come through this team's
+    # Access application, whatever headers it carries. Off in local dev only.
+    verifier: AccessVerifier | None = request.app.state.access_verifier
+    if verifier is not None:
+        token = headers.get("Cf-Access-Jwt-Assertion")
+        if not token:
+            logger.warning(
+                "Rejecting upload: no Cloudflare Access token (CF-Connecting-IP=%r)",
+                cf_connecting_ip,
+            )
+            return await _refuse_unread(
+                request, body_limit, 401, "Cloudflare Access headers missing"
+            )
+        try:
+            await verifier.verify(token)
+        except AccessTokenInvalidError as reason:
+            logger.warning(
+                "Rejecting upload: Cloudflare Access token refused: %s (CF-Connecting-IP=%r)",
+                reason,
+                cf_connecting_ip,
+            )
+            return await _refuse_unread(
+                request, body_limit, 401, "Cloudflare Access token is not valid"
+            )
+        except AccessKeysUnavailableError:
+            logger.error("Rejecting upload: no Cloudflare Access keys to verify the token with")
+            return await _refuse_unread(
+                request,
+                body_limit,
+                503,
+                "Cannot verify Cloudflare Access right now. Please try again in a minute.",
+            )
 
     # Step 2: app-level API key, before any of the body is kept.
     x_api_key = headers.get("x-api-key")

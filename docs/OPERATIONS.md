@@ -345,6 +345,35 @@ an active row in `api_keys`, or that row was revoked, or this node has a differe
 database from the one the key was minted in (keys don't carry over to a fresh
 primary). Compare the two with `docs/KEY_ROTATION.md` §"Verifying values match".
 
+### Cloudflare Access token check
+
+Cloudflare Access signs a token for every request it lets through. HRServ verifies it
+on each upload: the signature against the team's public keys, and that it was issued
+for the upload application. A request that reaches HRServ some other way, or with a
+made-up `Cf-Access-*` header, is refused whatever API key it carries.
+
+Two values in `docker/.env` make this work, the same on every node:
+
+- `CF_ACCESS_TEAM_DOMAIN`: Zero Trust dashboard, Settings, the team domain, written as
+  `your-team.cloudflareaccess.com` with no `https://`.
+- `CF_ACCESS_AUD`: Zero Trust dashboard, Access, Applications, the application that
+  covers `/upload_json`, "Application Audience (AUD) Tag".
+
+`hrserv` refuses to start if either is missing, and its log names them:
+`dc logs hrserv | grep CF_ACCESS`. Postgres and the tunnel still start. After changing
+them, `dc up -d hrserv`.
+
+HRServ fetches the team's public keys from
+`https://<team domain>/cdn-cgi/access/certs` and keeps them in memory, so the `hrserv`
+container needs outbound HTTPS. Cloudflare rotates the keys about every six weeks; a
+new one is picked up by itself.
+
+| What the frontend shows | Meaning |
+|---|---|
+| "Cloudflare Access headers missing" | The request reached HRServ without passing through Access: check the tunnel's hostname and the Access application's path |
+| "Cloudflare Access token is not valid" | Passed through Access, but for another application or team: `CF_ACCESS_AUD` or `CF_ACCESS_TEAM_DOMAIN` is wrong. `dc logs hrserv \| grep 'token refused'` gives the reason |
+| "Cannot verify Cloudflare Access right now" | HRServ has no keys and could not fetch them: check outbound HTTPS from the container, and that the team domain is spelled right. It retries once a minute |
+
 ### Symptom: replication lag growing
 
 (Applies once a replica is streaming.) Check `pg_stat_replication` on the primary
@@ -377,7 +406,8 @@ The hrfunc-web service runs on Render:
   | Status | Likely cause |
   |---|---|
   | 401 `Invalid API key` | `HRFUNC_API_KEY` doesn't match an active key (`docs/KEY_ROTATION.md`) |
-  | 401 or 403, other text | Cloudflare Access refused the service token; check `HRFUNC_ACCESS_*` |
+  | 401 or 403 from Cloudflare | Access refused the service token; check `HRFUNC_ACCESS_*` |
+  | 401 or 503 naming Cloudflare Access, plain text | HRServ's own token check: §"Cloudflare Access token check" |
   | 400 | The JSON was rejected; the body says why |
   | 413 | Over 5 MB once the envelope is added |
   | 503 `Node is not the write primary` | The node is running as a replica (see that symptom above) |
