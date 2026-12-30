@@ -578,8 +578,9 @@ except urllib.error.HTTPError as e:
 `/healthz` should still respond 200:
 ```bash
 docker compose -f docker/docker-compose.replica.yml exec hrserv \
-    python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/healthz').read().decode())"
+    python -c "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8000); c.request('GET', '/healthz'); print(c.getresponse().read().decode())"
 # Expect: {"status":"ok","db":true,"node_role":"replica"}
+# "degraded" with "db":true means the database isn't a standby: docs/OPERATIONS.md
 ```
 
 ## Step 12 — Backups (if this is a production replica)

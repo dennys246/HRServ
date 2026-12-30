@@ -153,15 +153,17 @@ async def close_pool(pool: asyncpg.Pool) -> None:
     await pool.close()
 
 
-async def ping(pool: asyncpg.Pool) -> bool:
-    """Return True if the pool can execute a trivial query."""
+async def is_standby(pool: asyncpg.Pool) -> bool | None:
+    """Whether Postgres is a read-only standby, or None if it can't be reached.
+
+    Asked every time, because a promotion changes the answer while we run.
+    """
     try:
         async with pool.acquire() as conn:
-            value = await conn.fetchval("SELECT 1")
-        return bool(value == 1)
+            return bool(await conn.fetchval("SELECT pg_is_in_recovery()"))
     except Exception:
         logger.exception("Database ping failed")
-        return False
+        return None
 
 
 async def find_active_api_key(pool: asyncpg.Pool, key_sha256: str) -> APIKeyRecord | None:

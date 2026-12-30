@@ -25,8 +25,8 @@ HRServ is live and holds researchers' submissions.
 - **Never run `down -v` on a production stack.** It deletes the database. It is fine for the test stack.
 - **Check `COMPOSE_ROLE_FILE` before and after any git operation on the production Mac** (pull, checkout, stash, reset). In
   `deploy/launchd/bin/hrserv-up.sh` the committed default is the replica file; the primary role is a local edit. While
-  that Mac is a node set up as a primary, it must read `docker-compose.primary.yml`; if not, stop and tell the owner. If the edit is lost, the next boot
-  refuses every upload while `/healthz` stays green.
+  that Mac is a node set up as a primary, it must read `docker-compose.primary.yml`; if not, stop and tell the owner. If
+  the edit is lost, the next boot starts another database and refuses every upload.
 - **Don't run `scripts/promote_replica.sh --confirm`.** It makes a node accept uploads and can't be undone.
   Only the owner runs it, during a real failover ([docs/FAILOVER.md](docs/FAILOVER.md)).
 - **Never switch a node to the other role's compose file,** except while re-seeding it as a replica. Each file has its own
@@ -93,7 +93,8 @@ The owner set these as hard rules.
 
 ## Topology and migrations
 
-- `NODE_ROLE=primary` accepts writes; `replica` answers 503 on `/upload_json`. Both serve `/healthz`.
+- `NODE_ROLE=primary` accepts writes; `replica` answers 503 on `/upload_json`. Both serve `/healthz`, which
+  answers 503 if the database is down or doesn't match the role.
 - Replication runs over Tailscale, and failover is manual ([docs/FAILOVER.md](docs/FAILOVER.md)).
 - On macOS, always pair a role's compose file with `docker/docker-compose.macos.yml`.
 - **Never edit a migration that has been applied.** Add the next number and keep it idempotent. There is no migration

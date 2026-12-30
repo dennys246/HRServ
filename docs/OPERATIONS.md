@@ -15,7 +15,7 @@ dc ps                                          # all three containers Up + (heal
 curl -fsS http://127.0.0.1:8000/healthz 2>&1   # won't work; no host port
 # Use the compose-internal call instead:
 dc exec hrserv python -c \
-    "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/healthz').read().decode())"
+    "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8000); c.request('GET', '/healthz'); print(c.getresponse().read().decode())"
 ```
 
 From outside the LAN:
@@ -63,7 +63,7 @@ Recommended additions (not yet committed; consider adding):
 
 ```bash
 alias dclogs='dc logs -f hrserv'
-alias dcstatus='dc ps && echo --- && dc exec hrserv python -c "import urllib.request; print(urllib.request.urlopen(\"http://127.0.0.1:8000/healthz\").read().decode())"'
+alias dcstatus='dc ps && echo --- && dc exec hrserv python -c "import http.client as h; c = h.HTTPConnection(\"127.0.0.1\", 8000); c.request(\"GET\", \"/healthz\"); print(c.getresponse().read().decode())"'
 alias dclatest='dc exec postgres psql -U hrserv -d hrserv -c "SELECT id, stored_filename, study, uploaded_at FROM hrf_submissions ORDER BY id DESC LIMIT 10;"'
 alias dckeys='dc exec postgres psql -U hrserv -d hrserv -c "SELECT id, scopes, created_at, revoked_at FROM api_keys;"'
 ```
@@ -178,7 +178,8 @@ Work through these before suspecting recent PRs. On 2026-05-15 we lost about
 1. **502 or 1033 from Cloudflare after a reboot, move or network change:** the
    containers came up before the network or the tailnet IP was ready.
    `dc ps` typically shows `hrserv` unhealthy while `cloudflared` and `postgres`
-   are healthy. Go to "Cloudflare 502 or 503 after a host reboot" below. Linux
+   are healthy. If `/healthz` answers with `"db":true`, it is a role mismatch instead: see
+   "`/healthz` is 503" below. Otherwise go to "Cloudflare 502 or 503 after a host reboot" below. Linux
    recovery is `dc down && dc up -d` (never `-v`), then
    `sudo systemctl restart docker` if that fails; macOS uses `launchctl`. If it recurs
    on Linux with the wait-for-tailscale drop-in installed, confirm the drop-in ran:
@@ -217,7 +218,31 @@ the one you are looking at:
 - `https://api.hrfunc.org/healthz` must be answered by the node you are querying.
 - Re-uploading the same `stored_filename` returns the existing id and adds no row.
 
-### Symptom: "Node is not the write primary" (503) while `/healthz` is green
+### Symptom: `/healthz` is 503 with `"status":"degraded"` and `"db":true`
+
+The database is up, but it doesn't match the node's role. The body says
+`"node_role":"replica"` either way, because the node can't take uploads.
+`dc logs --tail 50 hrserv` says which way round it is.
+
+**"NODE_ROLE is replica but Postgres is not a standby".** Uploads are refused. **This database may
+be the live one, so don't delete or re-seed anything yet.** Find out from the README and the
+owner which node is the primary, then:
+
+- **This node is the primary, promoted from a replica:** it lost its setting. Put
+  `NODE_ROLE=primary` back in `docker/.env`, then `dc up -d hrserv`. `promote_replica.sh` can't
+  help here; it will say "This is not a replica".
+- **This node is the primary and was set up as one:** its compose file edit was probably lost.
+  Use the steps under the next symptom.
+- **A failover is in progress:** this shows briefly while `promote_replica.sh` runs. If it
+  lasts, run the script again.
+- **Another node is the primary, and it is answering uploads:** this replica runs on an empty or
+  detached database. Dump it first, then seed it again (`docs/NEW_NODE_SETUP.md` Step 6).
+
+**"NODE_ROLE is primary but Postgres is a standby".** Uploads fail. A replica has a leftover
+`NODE_ROLE=primary`: delete that line from `docker/.env`, then `dc up -d hrserv`. Don't
+promote it to clear this.
+
+### Symptom: "Node is not the write primary" (503)
 
 The node answering `api.hrfunc.org` is running as a replica. If it is supposed to be
 the primary, its role edit was probably lost in a pull or checkout.
@@ -254,7 +279,8 @@ Cloudflare dashboard and update `TUNNEL_TOKEN` in `docker/.env`, then
 
 Recurred on 2026-05-15 after jib-jab was physically relocated. Symptom:
 `cloudflared` and `postgres` containers report healthy, but `hrserv` is
-`unhealthy`. External requests get Cloudflare 502.
+`unhealthy`. External requests get Cloudflare 502. If `/healthz` answers with `"db":true`, this is
+a role mismatch instead, and a restart won't fix it: see "`/healthz` is 503" above.
 
 > **macOS/Colima node?** The systemd/journalctl commands below have no
 > meaning there. **First check the role**, because the recovery command restarts the

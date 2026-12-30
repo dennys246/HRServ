@@ -14,19 +14,19 @@ from hrserv.db import (
     find_active_api_key,
     insert_api_key,
     insert_submission,
-    ping,
+    is_standby,
 )
 
 pytestmark = pytest.mark.integration
 
 
-async def test_ping_true_on_healthy_pool(pool: asyncpg.Pool) -> None:
-    assert await ping(pool) is True
+async def test_is_standby_false_on_a_primary(pool: asyncpg.Pool) -> None:
+    assert await is_standby(pool) is False
 
 
-async def test_ping_false_on_closed_pool(pool: asyncpg.Pool) -> None:
+async def test_is_standby_none_when_unreachable(pool: asyncpg.Pool) -> None:
     await pool.close()
-    assert await ping(pool) is False
+    assert await is_standby(pool) is None
 
 
 async def test_find_active_api_key_excludes_revoked(pool: asyncpg.Pool) -> None:
