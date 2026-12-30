@@ -99,12 +99,7 @@ async def upload_json(request: Request) -> PlainTextResponse | IngestResponse:
     x_api_key = headers.get("x-api-key")
     if not x_api_key:
         return await _refuse_unread(request, body_limit, 401, "Missing x-api-key header")
-    matched = await authenticate(
-        pool,
-        x_api_key,
-        required_scope=INGEST_SCOPE,
-        legacy_gate=request.app.state.legacy_key_gate,
-    )
+    matched = await authenticate(pool, x_api_key, required_scope=INGEST_SCOPE)
     if matched is None:
         return await _refuse_unread(request, body_limit, 401, "Invalid API key")
 

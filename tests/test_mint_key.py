@@ -34,7 +34,7 @@ async def test_label_collision_does_not_tell_the_operator_to_revoke_first(
 
 
 @pytest.mark.integration
-async def test_minted_key_authenticates_and_stores_no_argon2_hash(
+async def test_minted_key_authenticates_and_its_plaintext_is_not_stored(
     pool: asyncpg.Pool, database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", database_url)
@@ -42,11 +42,8 @@ async def test_minted_key_authenticates_and_stores_no_argon2_hash(
 
     secret = await mint_key._mint("render-frontend", ["ingest"])
 
-    matched = await authenticate(
-        pool, secret, required_scope="ingest", legacy_gate=asyncio.Semaphore(1)
-    )
+    matched = await authenticate(pool, secret, required_scope="ingest")
     assert matched == AuthenticatedKey(id="render-frontend", scopes=("ingest",))
     row = await pool.fetchrow("SELECT * FROM api_keys WHERE id = 'render-frontend'")
     assert row is not None
-    assert row["key_hash"] is None
     assert secret not in str(dict(row))

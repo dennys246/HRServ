@@ -219,4 +219,5 @@ __marimo__/
 
 # Personal coding-agent settings (shared rules live in AGENTS.md)
 .claude/settings.local.json
+.claude/worktrees/
 CLAUDE.local.md

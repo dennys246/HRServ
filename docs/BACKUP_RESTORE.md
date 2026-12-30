@@ -230,7 +230,14 @@ First keep whatever is left of the damaged database, if you can still reach it.
        dc exec -T postgres psql -U hrserv -d hrserv -v ON_ERROR_STOP=1 < "$f" || break
    done
    ```
-5. `dc start hrserv`, check `/healthz`, and send one test upload.
+5. `dc start hrserv`, check `/healthz`, and send one test upload. If it is refused with
+   "Invalid API key", the dump predates that key's SHA-256 (any dump from before
+   2026-12-30 16:40 UTC does): this query lists such keys. Mint a replacement with a new
+   label and put it on Render (`docs/KEY_ROTATION.md`).
+   ```bash
+   dc exec -T postgres psql -U hrserv -d hrserv -c \
+       "SELECT id FROM api_keys WHERE key_sha256 IS NULL AND revoked_at IS NULL;"
+   ```
 6. Delete the decrypted dump.
 7. On a new primary, do Path B step 5 (monitoring), then **set up its backups**:
    §"After a failover" above. Until then it has none.
