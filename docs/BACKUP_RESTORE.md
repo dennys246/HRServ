@@ -136,16 +136,18 @@ mkdir -m 700 drill && cd drill
 scp <off-site-peer>:hrserv-backups/nightly/<newest file> latest.dump.age
 age -d -i <path to the private key> -o latest.dump latest.dump.age
 
-docker run --rm -d --name pg-restore-drill -e POSTGRES_PASSWORD=drill \
-    -p 127.0.0.1:55433:5432 postgres:16
-export PGPASSWORD=drill
-until pg_isready -h 127.0.0.1 -p 55433; do sleep 1; done
-createdb -h 127.0.0.1 -p 55433 -U postgres drill
-pg_restore -h 127.0.0.1 -p 55433 -U postgres -d drill \
-    --no-owner --no-privileges --exit-on-error latest.dump
+docker run --rm -d --name pg-restore-drill \
+    -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=drill postgres:16
+until docker exec pg-restore-drill pg_isready -h 127.0.0.1; do sleep 1; done
+docker exec -i pg-restore-drill pg_restore -U postgres -d drill \
+    --no-owner --no-privileges --exit-on-error < latest.dump
 ```
 
-Run this against both the drill and the primary:
+Use the container's `pg_restore`, as above. A newer one from your own machine sends settings
+that Postgres 16 rejects.
+
+Run this against both the drill (`docker exec -it pg-restore-drill psql -U postgres drill`)
+and the primary:
 
 ```sql
 SELECT count(*), max(id), max(uploaded_at),

@@ -33,7 +33,9 @@ jobs:
         run: uv run mypy hrserv
 
   test:
-    runs-on: ubuntu-latest
+    # Its Postgres client is 16, like the server. pg_restore 17+ sends settings that
+    # Postgres 16 rejects.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16
