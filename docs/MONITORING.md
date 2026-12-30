@@ -230,7 +230,6 @@ Adjust as you learn what "normal" looks like.
 
 ## What's NOT worth monitoring (over-alerting trap)
 
-- argon2 verify timing variance — known + acceptable
 - transient single-request 5xx — happens; investigate only if pattern emerges
 - Cloudflare Access "challenged" hits from bots scanning `/upload_json` —
   expected background noise from internet scanners (see hrfunc-web Render

@@ -10,10 +10,12 @@ import pytest
 from hrserv.db import (
     SubmissionInsert,
     create_pool_with_retry,
+    find_active_api_key,
     insert_api_key,
     insert_submission,
-    list_active_api_keys,
+    list_legacy_api_keys,
     ping,
+    record_api_key_sha256,
 )
 
 pytestmark = pytest.mark.integration
@@ -28,14 +30,46 @@ async def test_ping_false_on_closed_pool(pool: asyncpg.Pool) -> None:
     assert await ping(pool) is False
 
 
-async def test_list_active_api_keys_excludes_revoked(pool: asyncpg.Pool) -> None:
-    await insert_api_key(pool, label="active", key_hash="hash1")
-    await insert_api_key(pool, label="dead", key_hash="hash2")
+async def test_find_active_api_key_excludes_revoked(pool: asyncpg.Pool) -> None:
+    await insert_api_key(pool, label="active", key_sha256="a" * 64)
+    await insert_api_key(pool, label="dead", key_sha256="d" * 64)
     await pool.execute("UPDATE api_keys SET revoked_at = now() WHERE id = 'dead'")
 
-    keys = await list_active_api_keys(pool)
-    ids = {k.id for k in keys}
-    assert ids == {"active"}
+    found = await find_active_api_key(pool, "a" * 64)
+    assert found is not None and found.id == "active"
+    assert await find_active_api_key(pool, "d" * 64) is None
+    assert await find_active_api_key(pool, "0" * 64) is None
+
+
+async def test_list_legacy_api_keys_is_only_unrevoked_argon2_only_rows(pool: asyncpg.Pool) -> None:
+    await insert_api_key(pool, label="legacy", key_hash="hash1")
+    await insert_api_key(pool, label="legacy-dead", key_hash="hash2")
+    await insert_api_key(pool, label="upgraded", key_hash="hash3", key_sha256="b" * 64)
+    await insert_api_key(pool, label="new", key_sha256="c" * 64)
+    await pool.execute("UPDATE api_keys SET revoked_at = now() WHERE id = 'legacy-dead'")
+
+    assert {k.id for k in await list_legacy_api_keys(pool)} == {"legacy"}
+
+
+async def test_record_api_key_sha256_never_replaces_one_already_stored(pool: asyncpg.Pool) -> None:
+    await insert_api_key(pool, label="kA", key_hash="h", key_sha256="a" * 64)
+    await record_api_key_sha256(pool, key_id="kA", key_sha256="b" * 64)
+    assert await pool.fetchval("SELECT key_sha256 FROM api_keys WHERE id = 'kA'") == "a" * 64
+
+
+async def test_migration_0002_can_be_applied_again_over_existing_keys(pool: asyncpg.Pool) -> None:
+    """The owner applies migrations by hand; a second run must change nothing."""
+    from pathlib import Path
+
+    sql = (Path(__file__).parent.parent / "migrations" / "0002_api_key_sha256.sql").read_text()
+    await insert_api_key(pool, label="legacy", key_hash="h")
+    await insert_api_key(pool, label="new", key_sha256="c" * 64)
+
+    await pool.execute(sql)
+    await pool.execute(sql)
+
+    rows = await pool.fetch("SELECT id, key_hash, key_sha256 FROM api_keys ORDER BY id")
+    assert [tuple(r) for r in rows] == [("legacy", "h", None), ("new", None, "c" * 64)]
 
 
 async def test_insert_submission_idempotent_on_stored_filename(pool: asyncpg.Pool) -> None:

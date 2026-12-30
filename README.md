@@ -29,7 +29,7 @@ off-site, since 2026-12-30 ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
 |---|---|
 | Public endpoint | `POST https://api.hrfunc.org/upload_json` |
 | Health | `GET https://api.hrfunc.org/healthz` |
-| Auth | Cloudflare Access service token + app `x-api-key` (argon2-hashed) |
+| Auth | Cloudflare Access service token + app `x-api-key` (stored as SHA-256) |
 | Topology | primary = `big-mac-mini` (macOS/Colima); no replica yet (`jib-jab`, Linux, is planned) |
 | Original plan | [BOOTSTRAP.md](BOOTSTRAP.md) |
 | System overview | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
@@ -80,13 +80,13 @@ hrserv/
     main.py                app factory, lifespan, pool wiring
     config.py              pydantic-settings; env -> Settings
     db.py                  asyncpg pool, query helpers
-    auth.py                argon2 verify + scope check
+    auth.py                API key lookup + scope check
     models.py              pydantic request/response models
     routes/
       ingest.py            POST /upload_json
       health.py            GET /healthz
     scripts/mint_key.py    `hrserv-mint-key` console script
-  migrations/0001_init.sql baseline schema
+  migrations/              0001 baseline schema, 0002 API key SHA-256
   docker/                  Dockerfile, compose (primary/replica/test), postgres configs
   scripts/                 backup.sh, backup_archive.sh, promote_replica.sh, mint_key.py (thin wrapper)
   docs/                    ARCHITECTURE, OPERATIONS, NEW_NODE_SETUP, KEY_ROTATION,
@@ -111,8 +111,9 @@ Success: 200  {"ok": true, "id": <int>, "stored_filename": "..."}
 Failure: 4xx/5xx with a plain-text body safe to surface via flash()
 ```
 
-See [BOOTSTRAP.md](BOOTSTRAP.md) §"Contract" and §"Ingest endpoint behavior"
-for the canonical step list.
+The order of checks is in the docstring and step comments of
+[hrserv/routes/ingest.py](hrserv/routes/ingest.py). [BOOTSTRAP.md](BOOTSTRAP.md)
+§"Ingest endpoint behavior" is the original plan.
 
 ## License
 

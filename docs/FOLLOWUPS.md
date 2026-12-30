@@ -8,27 +8,23 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
-## Auth: timing side-channel on key verification
+## Remove argon2 once no key depends on it
 
-**Where:** `hrserv/auth.py:_verify_against_all`
+**Where:** `hrserv/auth.py:_authenticate_legacy`, `api_keys.key_hash`, the
+`argon2-cffi` dependency.
 
-**Symptom:** The loop iterates every active key (constant iteration count),
-but argon2 verify takes ~100ms on a match vs ~microseconds on a mismatch. A
-patient attacker measuring response latency could detect that *some* key
-matched, and roughly estimate position in the iteration order.
+**Symptom:** Keys minted before migration 0002 have only an argon2 hash. Until
+such a key is used once (which records its SHA-256), every request with a wrong
+key still costs one argon2 verification per such key. They run one at a time,
+so the cost is bounded, but a flood of wrong keys delays real uploads.
 
-**Why deferred:** With one active API key in the MVP, there's no position to
-leak. The fix (run argon2 against a dummy hash on every non-match) doubles
-the auth latency for legitimate requests and adds complexity that isn't
-warranted yet.
+**Why deferred:** Dropping it at once would have meant rotating the production
+key in the same deploy.
 
-**Resolve when:** the third active API key is minted, OR when read endpoints
-ship and authenticate from a wider client population. Either trigger means
-the "tiny candidate set" argument no longer applies.
-
-**Fix sketch:** keep a precomputed dummy argon2 hash; run verify against it
-on every non-match so total wall time is `N × full_verify` regardless of which
-slot (if any) matched.
+**Resolve when:** this returns 0 on the primary:
+`SELECT count(*) FROM api_keys WHERE key_sha256 IS NULL AND revoked_at IS NULL`.
+Then delete the legacy path and the dependency, and drop `key_hash` in a new
+migration.
 
 ## cloudflared.yml drift policy
 
@@ -75,25 +71,6 @@ OR when actual failover automation lands (post-MVP per BOOTSTRAP.md).
 -f docker-compose.replica.yml down`, then `up` with `docker-compose.primary.yml`
 after the promotion. Requires keeping the postgres data volume in place
 across the down/up.
-
-## Content-Length early short-circuit isn't exercised by tests
-
-**Where:** `hrserv/routes/ingest.py` Step 3 (early check) and the post-read
-check just below
-
-**Symptom:** `test_oversize_content_length_returns_413` passes via the
-post-read length check, not the early Content-Length header check, because
-httpx overwrites Content-Length with the real body size before sending. So
-the early-short-circuit code path is unit-untested.
-
-**Why deferred:** The behavior is provable by reading the code; testing it
-properly requires either an HTTP client that lets us spoof headers
-post-encoding (none of httpx's documented APIs do) or a raw-socket integration
-test (overkill for MVP).
-
-**Resolve when:** any future bug suggests the size guards aren't firing in
-the order documented. Until then, the post-read guard is the actually-load-
-bearing check and is well-tested.
 
 ## Postgres bridge IP range broadened beyond docker default
 
@@ -199,8 +176,7 @@ apart), or the next hrfunc-web change to uploads.
 indefinitely.
 
 **Symptom:** A burst of >8 concurrent uploads queues on the pool. With
-authenticate() holding a connection during argon2 verify (~100ms × N keys)
-+ insert_submission holding another, request latency spikes and the
+insert_submission holding a connection, request latency spikes and the
 frontend's 10s timeout fires before HRServ responds. Shadow forwards land
 with `primary_status=None`. Divergence guaranteed.
 
@@ -212,23 +188,6 @@ emerges.
 traffic (e.g., a "submit batch of HRFs" UI). Fixes: bump pool max, add
 `pool.acquire(timeout=5)` so requests fail fast instead of piling up,
 release the connection between auth and insert.
-
-## JSON-parse recursion DoS
-
-**Where:** `hrserv/routes/ingest.py:104` (`json.loads`) and
-`hrfunc-web/app.py:json.loads`.
-
-**Symptom:** Python's stdlib `json` is recursive and crashes with
-`RecursionError` at ~1000 levels of nesting. A 5MB payload of `[[[[...`
-exceeds that. A worker crash kills in-flight requests on that worker.
-
-**Why deferred:** Requires intentional crafted upload; not seen in real
-traffic; 5MB cap limits memory damage. Real risk only if HRServ becomes
-publicly addressable without Cloudflare Access (it isn't).
-
-**Resolve when:** before opening `/upload_json` to unauthenticated traffic
-(never planned). Fix: switch to `simplejson` or pre-scan the payload
-text for bracket-depth before calling `json.loads`.
 
 ## hrfunc-web 5MB limit checks wrong byte sequence
 
@@ -312,7 +271,7 @@ X, then disable automatically."
 
 **Resolve when:** second `api_keys` row gets minted. Fix: add
 `expires_at TIMESTAMPTZ NULL` to schema (migration 0002), update
-`list_active_api_keys` to filter `WHERE expires_at IS NULL OR expires_at
+`find_active_api_key` to filter `WHERE expires_at IS NULL OR expires_at
 > now()`, update mint_key to accept `--expires-at`.
 
 ## WAL retention via `wal_keep_size` is not a replication slot
@@ -390,8 +349,8 @@ capacity.
 
 1. **Sustained request rate exceeds ~5/sec** for more than a minute.
    Check via `dc logs hrserv | grep -c "POST /upload_json" && date` over
-   a window. At our latency (~200ms per request including argon2 verify
-   + Postgres roundtrip), 5 req/sec saturates a single worker.
+   a window. At our latency (~200ms per request including the
+   Postgres roundtrip), 5 req/sec saturates a single worker.
 2. **A bulk-upload feature is introduced** (e.g., a "submit batch of HRFs"
    UI in hrfunc-web, or scripted ingestion from a research collaborator
    processing many sessions). Any feature that could plausibly generate

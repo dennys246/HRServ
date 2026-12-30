@@ -28,7 +28,15 @@ _RETRY_DELAYS_SECONDS: tuple[int, ...] = (1, 2, 3, 5, 8, 13, 21, 30, 30, 30)
 
 @dataclass(frozen=True, slots=True)
 class APIKeyRecord:
-    """An API key row as returned from the database for auth verification."""
+    """An active API key, as auth needs it once the key is known to match."""
+
+    id: str
+    scopes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyAPIKeyRecord:
+    """An active key minted before migration 0002: only its argon2 hash is stored."""
 
     id: str
     key_hash: str
@@ -165,44 +173,72 @@ async def ping(pool: asyncpg.Pool) -> bool:
         return False
 
 
-async def list_active_api_keys(pool: asyncpg.Pool) -> list[APIKeyRecord]:
-    """Return all API keys that have not been revoked.
+async def find_active_api_key(pool: asyncpg.Pool, key_sha256: str) -> APIKeyRecord | None:
+    """Return the unrevoked key with this SHA-256, if there is one."""
+    row = await pool.fetchrow(
+        """
+        SELECT id, scopes
+        FROM api_keys
+        WHERE key_sha256 = $1 AND revoked_at IS NULL
+        """,
+        key_sha256,
+    )
+    if row is None:
+        return None
+    return APIKeyRecord(id=row["id"], scopes=tuple(row["scopes"]))
 
-    Auth iterates these and runs argon2 verify against each — see auth.py. The
-    candidate set is intentionally small in normal operation (one per client app),
-    so the O(n) verify loop is acceptable.
-    """
+
+async def list_legacy_api_keys(pool: asyncpg.Pool) -> list[LegacyAPIKeyRecord]:
+    """Return unrevoked keys that have an argon2 hash but no SHA-256 yet."""
     rows = await pool.fetch(
         """
         SELECT id, key_hash, scopes
         FROM api_keys
-        WHERE revoked_at IS NULL
+        WHERE revoked_at IS NULL AND key_sha256 IS NULL AND key_hash IS NOT NULL
         """
     )
     return [
-        APIKeyRecord(
-            id=row["id"],
-            key_hash=row["key_hash"],
-            scopes=tuple(row["scopes"]),
-        )
+        LegacyAPIKeyRecord(id=row["id"], key_hash=row["key_hash"], scopes=tuple(row["scopes"]))
         for row in rows
     ]
+
+
+async def record_api_key_sha256(pool: asyncpg.Pool, *, key_id: str, key_sha256: str) -> None:
+    """Store the SHA-256 of a legacy key that has just been verified with argon2."""
+    await pool.execute(
+        """
+        UPDATE api_keys
+        SET key_sha256 = $2
+        WHERE id = $1 AND key_sha256 IS NULL
+        """,
+        key_id,
+        key_sha256,
+    )
 
 
 async def insert_api_key(
     pool: asyncpg.Pool,
     *,
     label: str,
-    key_hash: str,
+    key_sha256: str | None = None,
+    key_hash: str | None = None,
     scopes: Sequence[str] = ("ingest",),
 ) -> None:
-    """Insert a new API key row. Caller is responsible for hashing the plaintext."""
+    """Insert a new API key row. The plaintext never reaches this module.
+
+    `key_sha256` is what new keys store. `key_hash` (argon2) exists only so tests
+    can create a key as it looked before migration 0002.
+
+    A bare SHA-256 is safe only for a secret nobody can guess. Pass the digest of
+    a key from `generate_secret`, never of a password someone chose.
+    """
     await pool.execute(
         """
-        INSERT INTO api_keys (id, key_hash, scopes)
-        VALUES ($1, $2, $3)
+        INSERT INTO api_keys (id, key_sha256, key_hash, scopes)
+        VALUES ($1, $2, $3, $4)
         """,
         label,
+        key_sha256,
         key_hash,
         list(scopes),
     )

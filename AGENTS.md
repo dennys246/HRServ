@@ -73,7 +73,8 @@ The owner set these as hard rules.
 ## Code conventions
 
 - Python 3.12+, FastAPI, asyncpg, Postgres 16, pydantic-settings. Type hints on every function; mypy is strict.
-- **Async on the request path.** The argon2 verify is CPU-bound, so it runs in a thread executor.
+- **Async on the request path.** CPU-bound work, such as the argon2 check for keys older than migration 0002, runs in a
+  thread executor.
 - **No mutable module-level state.** The app's settings and database pool live on `app.state`, wired in the lifespan handler.
 - **Error bodies are shown to users.** The frontend flashes the response text, so use plain reasons ("Invalid API key",
   "Payload too large") and never leak stack traces, table names or paths.

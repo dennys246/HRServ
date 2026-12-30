@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -92,7 +93,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=__version__,
         description="Receiver service for HRF JSON uploads.",
         lifespan=lifespan,
+        # No interactive docs or schema: the only caller is hrfunc-web, and what
+        # this service exposes should not depend on the tunnel's path rules.
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
+    # Bounds concurrent argon2 work for pre-0002 keys; see hrserv/auth.py.
+    app.state.legacy_key_gate = asyncio.Semaphore(1)
 
     # CORS is scoped to safe, idempotent methods so widening cors_origins can
     # never expose POST /upload_json to a browser caller. The frontend uses this
