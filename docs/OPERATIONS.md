@@ -215,7 +215,8 @@ the one you are looking at:
 
 - On Render, `HRFUNC_UPLOAD_URL` must be `https://api.hrfunc.org/upload_json`.
 - `https://api.hrfunc.org/healthz` must be answered by the node you are querying.
-- Re-uploading the same `stored_filename` returns the existing id and adds no row.
+- Re-uploading the same bytes under the same `stored_filename` returns the existing id and adds
+  no row. Different bytes under a name already taken are refused with 409.
 
 ### Symptom: "Node is not the write primary" (503) while `/healthz` is green
 

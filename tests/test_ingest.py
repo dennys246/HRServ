@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -220,6 +221,64 @@ async def test_idempotent_retry_returns_same_id(
     assert second.status_code == 200
     assert first.json()["id"] == second.json()["id"]
     assert first.json()["stored_filename"] == second.json()["stored_filename"]
+
+
+async def test_different_content_under_a_stored_name_returns_409_and_keeps_the_first(
+    client_primary: AsyncClient, seeded_key: tuple[str, str], pool: asyncpg.Pool
+) -> None:
+    """Answering 200 with the old id would tell the second researcher a lost upload was stored."""
+    _, secret = seeded_key
+
+    def body(value: int) -> bytes:
+        payload = {"_hrf_submission": {"stored_filename": "taken.json"}, "data": value}
+        return json.dumps(payload).encode()
+
+    first = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret}, files=_multipart(body(1))
+    )
+    second = await client_primary.post(
+        "/upload_json", headers={"x-api-key": secret}, files=_multipart(body(2))
+    )
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 409
+    assert second.headers["content-type"].startswith("text/plain")
+    assert "already stored" in second.text
+    assert "taken.json" not in second.text
+    rows = await pool.fetch("SELECT id, content FROM hrf_submissions")
+    assert [(r["id"], r["content"]["data"]) for r in rows] == [(first.json()["id"], 1)]
+
+
+async def test_uploads_racing_for_one_name_store_exactly_one_and_say_so_honestly(
+    client_primary: AsyncClient,
+    seeded_key: tuple[str, str],
+    pool: asyncpg.Pool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Whoever loses the race must hear 409, and a twin of the winner must get its id."""
+    label, secret = seeded_key
+
+    def post(value: int) -> Any:
+        payload = {"_hrf_submission": {"stored_filename": "race.json"}, "data": value}
+        return client_primary.post(
+            "/upload_json",
+            headers={"x-api-key": secret},
+            files=_multipart(json.dumps(payload).encode()),
+        )
+
+    with caplog.at_level("WARNING", logger="hrserv.ingest"):
+        responses = await asyncio.gather(*(post(v) for v in (1, 1, 2, 2, 3, 3)))
+
+    [row] = await pool.fetch("SELECT id, content FROM hrf_submissions")
+    winner = row["content"]["data"]
+    for value, r in zip((1, 1, 2, 2, 3, 3), responses, strict=True):
+        if value == winner:
+            assert (r.status_code, r.json()["id"]) == (200, row["id"])
+        else:
+            assert r.status_code == 409
+    refusals = [m for m in caplog.messages if "Refused upload" in m]
+    assert len(refusals) == 4
+    assert f"id={row['id']}" in refusals[0] and label in refusals[0]
 
 
 async def test_stored_filename_falls_back_to_multipart_filename(

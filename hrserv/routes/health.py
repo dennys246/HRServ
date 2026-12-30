@@ -2,7 +2,7 @@
 
 The frontend polls /healthz to auto-toggle its maintenance banner instead of
 needing a code deploy, so this endpoint must stay cheap and dependency-free
-beyond a single DB ping.
+beyond a DB ping. It is public, so the ping is shared: see `PingCache`.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from hrserv.db import ping
 from hrserv.models import HealthResponse
 
 router = APIRouter(tags=["health"])
@@ -27,7 +26,7 @@ router = APIRouter(tags=["health"])
     response_model=HealthResponse,
 )
 async def healthz(request: Request) -> JSONResponse:
-    """Return 200 when DB reachable, 503 otherwise.
+    """Return 200 when DB reachable, 503 otherwise. The answer may be a couple of seconds old.
 
     Returns the response directly (not via FastAPI response_model coercion) so
     we can send 503 with the same body shape on failure.
@@ -35,7 +34,7 @@ async def healthz(request: Request) -> JSONResponse:
     pool = request.app.state.pool
     settings = request.app.state.settings
 
-    db_ok = await ping(pool)
+    db_ok = await request.app.state.db_health.check(pool)
     body = HealthResponse(
         status="ok" if db_ok else "degraded",
         db=db_ok,

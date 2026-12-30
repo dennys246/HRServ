@@ -11,6 +11,10 @@ alongside the July 2026 move; the README has the current status. Everything unde
 goes down at 3am, no one notices until a researcher tries to upload and gets an
 error. HRServ is the only receiver, so nothing else catches the upload.
 
+`/healthz` reuses its last database check for up to 2 seconds, so its answer can be that old.
+A 503 with `"db": false` means that check failed: the database is down, or every connection
+was busy for 3 seconds, in which case uploads are stalled too.
+
 `/healthz` can be green while uploads fail: a node that boots as a replica answers
 200 and refuses uploads with 503. To catch that, also match `"node_role":"primary"`
 on the production monitor.

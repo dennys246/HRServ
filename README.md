@@ -109,6 +109,8 @@ Body: multipart/form-data
 
 Success: 200  {"ok": true, "id": <int>, "stored_filename": "..."}
 Failure: 4xx/5xx with a plain-text body safe to surface via flash()
+         (409 if a different file is already stored under that stored_filename;
+          the same bytes again return 200 with the existing id)
 ```
 
 The order of checks is in the docstring and step comments of
