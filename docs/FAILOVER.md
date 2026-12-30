@@ -179,7 +179,8 @@ that never reached the new primary, and take a dump of it. Then:
 3. **Seed it** with `pg_basebackup` into an empty `hrserv_pg_data_replica` volume
    (`docs/NEW_NODE_SETUP.md` Step 6). If the node has been a replica before, that volume holds
    its old database: dump it, then remove that one volume by name.
-4. Start it and check it (Steps 9 and 10 there). Its `/healthz` must say `replica`.
+4. Start it and check it (Steps 9 and 10 there). Its `/healthz` must say `"status":"ok"` and
+   `replica`; `degraded` means its role and database don't match (`docs/OPERATIONS.md`).
 5. Undo the fence: `sudo systemctl enable hrserv`, or
    `sudo launchctl enable system/com.hrfunc.hrserv`. Then do Step 9.5 or 9.5-mac, including
    the reboot drill.
