@@ -128,8 +128,9 @@ role flips).
 
 ## Cross-cutting design choices
 
-1. **Idempotent writes.** Same `stored_filename` → same `id` returned. Lets
-   the frontend retry safely if a forward times out.
+1. **Idempotent writes.** Same `stored_filename` and same bytes → same `id`
+   returned. Lets the frontend retry safely if a forward times out. The same
+   name with different bytes is refused with 409 and the stored row is kept.
 2. **Plain-text error bodies.** Every 4xx/5xx returns a one-line plain-text
    reason — the frontend does `flash(f"Upload failed: {resp.text}")`.
    `_validation_error_to_plaintext` and `_unhandled_exception_to_plaintext`

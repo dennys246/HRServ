@@ -17,6 +17,7 @@ _OPTIONAL_SETTINGS_ENV = (
     "DB_POOL_MIN_SIZE",
     "DB_POOL_MAX_SIZE",
     "CORS_ORIGINS",
+    "HEALTHZ_CACHE_SECONDS",
 )
 
 
@@ -36,6 +37,7 @@ def test_optional_defaults_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.require_cf_access_headers is True
     assert s.db_pool_min_size == 1
     assert s.db_pool_max_size == 8
+    assert s.healthz_cache_seconds == 2.0
     assert s.cors_origins == [
         "https://hrfunc.org",
         "https://www.hrfunc.org",
@@ -104,3 +106,15 @@ def test_max_upload_bytes_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MAX_UPLOAD_BYTES", "100")  # below the 1024-byte floor
     with pytest.raises(ValidationError):
         Settings()  # type: ignore[call-arg]
+
+
+def test_healthz_cache_seconds_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A huge value would leave /healthz green long after the database went away."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
+    monkeypatch.setenv("NODE_ROLE", "primary")
+    monkeypatch.setenv("HEALTHZ_CACHE_SECONDS", "0")
+    assert Settings().healthz_cache_seconds == 0  # type: ignore[call-arg]
+    for bad in ("-1", "31"):
+        monkeypatch.setenv("HEALTHZ_CACHE_SECONDS", bad)
+        with pytest.raises(ValidationError):
+            Settings()  # type: ignore[call-arg]

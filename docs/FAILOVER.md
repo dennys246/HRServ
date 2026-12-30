@@ -145,9 +145,10 @@ curl -sS -X POST https://api.hrfunc.org/upload_json \
     -F "jsonFile=@samples/known-good.json"
 ```
 
-Expect HTTP 200 and a JSON body with an integer `id`. If a row with the same `stored_filename`
-already exists, the response still returns 200 with the existing id — that's the intended
-idempotency.
+Expect HTTP 200 and a JSON body with an integer `id`. If the same file was uploaded before,
+the response still returns 200 with the existing id — that's the intended idempotency. A 409
+means the sample's content was changed while its `stored_filename` was kept, not that the node
+is broken.
 
 ## Step 5 — re-establish replication
 

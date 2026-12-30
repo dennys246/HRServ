@@ -13,7 +13,7 @@ from fastapi.responses import PlainTextResponse
 
 from hrserv import __version__
 from hrserv.config import Settings, load_settings
-from hrserv.db import close_pool, create_pool_with_retry
+from hrserv.db import PingCache, close_pool, create_pool_with_retry
 from hrserv.routes import health, ingest
 
 logger = logging.getLogger("hrserv.main")
@@ -98,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
+    app.state.db_health = PingCache(settings.healthz_cache_seconds)
 
     # CORS is scoped to safe, idempotent methods so widening cors_origins can
     # never expose POST /upload_json to a browser caller. The frontend uses this
