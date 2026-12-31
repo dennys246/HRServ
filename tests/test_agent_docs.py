@@ -52,6 +52,7 @@ SAFETY_RULES = [
     "Ask the owner before anything that touches production",
     "Never run `down -v` on a production stack",
     "Check the production Mac's role before restarting its stack, and before and after any git operation",
+    "Never commit, stash, reset or discard `docker/postgres/pg_hba.conf` on a node",
     "Don't run `scripts/promote_replica.sh --confirm`",
     "Never switch a node to the other role's compose file",
     "This repository is public",

@@ -24,9 +24,10 @@ has passed twice in a row. After each reboot, `logs/launchd-hrserv.log` must sho
 dated after it with `role file: docker-compose.primary.yml`, `launchctl print
 system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` must report
 `"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
-boot under the old script. Before each reboot, check the `replication` line of
-`docker/postgres/pg_hba.conf` is not the placeholder (see the next entry). Then delete this
-entry.
+boot under the old script. Before each reboot, run the `pg_hba.conf` check in
+`docs/OPERATIONS.md` §"Restart a service after a config change": it must print one line
+with the node's value, not the placeholder (entry "A git operation on a node can lose its
+`pg_hba.conf` rule" below). Then delete this entry.
 
 ## A git operation on a node can lose its `pg_hba.conf` rule
 
@@ -40,15 +41,17 @@ tracked file:
 
 - A pull that changes the file stops, and git suggests committing or stashing the edit. A
   commit would publish the node's address in a public repository.
-- A `git stash`, `git reset --hard` or `git checkout -- .` run for any other reason removes
-  the edit without saying so, and puts the placeholder back.
+- A `git stash`, `git reset --hard` or `git checkout -- .` run for any other reason puts the
+  placeholder back without naming the file. A stash still holds the edit; a reset or
+  checkout destroys it.
 - A stash re-applied after a pull can leave conflict markers in the file.
 
 The running Postgres keeps the rules it loaded, so nothing fails until its next restart or
 the node's next reboot. Then the database does not come up: on a primary every upload is
-refused, and on a replica streaming stops until its slot is lost and it must be re-seeded.
-The documented first-boot value, `127.0.0.1`, starts a primary again but locks its replica
-out, and nothing on the node records which value it had.
+refused, and on a replica streaming stops; if it stays down until the primary has written
+4 GB more (`max_slot_wal_keep_size`), its slot is lost and it must be re-seeded. The
+documented first-boot value, `127.0.0.1`, starts a primary again but locks its replica out,
+and after a reset or checkout nothing on the node records which value it had.
 
 **Why deferred:** Found 2026-12-30 in the review of the Mac role move, which fixed the same
 pattern for the boot script. The real fix is the same: keep the node's value outside the
@@ -60,10 +63,10 @@ tests and the setup docs, and each node needs a migration with a Postgres restar
 owner decides when. `docs/OPERATIONS.md` §"Restart a service after a config change" has a
 before-and-after check meanwhile.
 
-**Resolve when:** before the next change to `docker/postgres/pg_hba.conf` merges, or once
-the first replica is streaming, whichever comes first. `tests/test_replication_setup.py`
-fails on any change to the file until then. Fixing it before the replica is seeded means
-one live node to migrate instead of two.
+**Resolve when:** before the next change to `docker/postgres/pg_hba.conf` merges, and at
+the latest before the first replica is seeded: that is one live node to migrate instead of
+two (owner's decision, 2026-12-30). `tests/test_replication_setup.py` fails on any change
+to the file until then.
 
 ## A Mac replica has no replication heartbeat
 

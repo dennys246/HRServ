@@ -423,13 +423,13 @@ Postgres will crash-loop on startup — the committed
 ./scripts/configure_pg_hba.sh 127.0.0.1
 ```
 
-On a node that already serves a replica this is the wrong value: it locks the replica
-out. Use the value recorded for that node.
-
 `127.0.0.1` is the parking value per the file's own header — parses
 cleanly, authorizes no real replication peer. The real peer IP replaces it
 only when THIS node serves replication (post-promotion; see
 Step 4, which differs on macOS).
+
+On a re-clone of a node that already serves a replica, `127.0.0.1` locks the replica out:
+use the value recorded for that node.
 
 On macOS, also add `--context colima` and `-f docker/docker-compose.macos.yml`
 to every command below (or just use the `dc` alias from Step 3, which
