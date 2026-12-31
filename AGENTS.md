@@ -30,11 +30,13 @@ HRServ is live and holds researchers' submissions.
   ignores its arguments and restarts the stack from the replica file. The other role's file is another database, and the next boot or restart starts whatever is
   named. The role lives in `~/.hrserv/node.env`: never edit or delete it, except while re-seeding the node as a replica.
   Never check out a commit from before `--print-role` existed: that script ignores the file and boots the replica file.
-- **Never run `git clean -x` or `git stash -a` on a node.** They delete what git ignores there: `docker/.env` and
-  `docker/postgres/node/`, the node's secrets and its replication rule. Without the rule Postgres will not start.
-  - Until a node has moved to that rule file (`scripts/configure_pg_hba.sh --check` fails there), its rule is still an
-    uncommitted edit of `docker/postgres/pg_hba.conf`: never commit, stash, reset or discard that file, and move the node
-    with [docs/OPERATIONS.md](docs/OPERATIONS.md) §"Moving a node whose replication rule is an edit of `pg_hba.conf`".
+- **Never run `git clean -x`, `git clean -X` or `git stash -a` on a node.** They delete what git ignores there: `docker/.env`
+  and `docker/postgres/node/`, the node's secrets and its replication rule. Without the rule Postgres will not start. Never
+  check out a commit from before `docker/postgres/node/` existed, for the same reason: roll back the image instead.
+  - A node has not moved to that rule file while `scripts/configure_pg_hba.sh --check` fails there, or
+    `git status --short docker/postgres/pg_hba.conf` prints anything. Its rule is then an uncommitted edit of that file:
+    never commit, stash, reset or discard it. Stop and tell the owner, who moves the node with
+    [docs/OPERATIONS.md](docs/OPERATIONS.md) §"Moving a node whose replication rule is an edit of `pg_hba.conf`".
 - **Don't run `scripts/promote_replica.sh --confirm`.** It makes a node accept uploads and can't be undone.
   Only the owner runs it, during a real failover ([docs/FAILOVER.md](docs/FAILOVER.md)).
 - **Never switch a node to the other role's compose file,** except while re-seeding it as a replica. Each file has its own

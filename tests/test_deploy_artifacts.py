@@ -202,8 +202,10 @@ def _run_hrserv_up(
     checkout = tmp_path / "hrserv"
     (checkout / "scripts").mkdir(parents=True)
     shutil.copy(REPO_ROOT / "scripts" / "configure_pg_hba.sh", checkout / "scripts")
+    (checkout / "docker" / "postgres").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "docker" / "postgres" / "pg_hba.conf", checkout / "docker" / "postgres")
     if rule is not None:
-        (checkout / "docker" / "postgres" / "node").mkdir(parents=True)
+        (checkout / "docker" / "postgres" / "node").mkdir()
         (checkout / "docker" / "postgres" / "node" / "pg_hba.conf").write_text(rule)
     docker = tmp_path / "docker"
     docker.write_text(FAKE_DOCKER)
@@ -325,6 +327,21 @@ def test_print_role_names_the_compose_file_and_changes_nothing(
     assert result.returncode == 0, result.stderr
     assert result.stdout == f"{role_file}\n"
     assert calls == []
+
+
+def test_print_role_works_before_the_replication_rule_is_written(tmp_path: Path) -> None:
+    """The installer asks for the role first; it reports a missing rule itself."""
+    result, calls = _run_hrserv_up(
+        tmp_path, "COMPOSE_ROLE_FILE=docker-compose.primary.yml\n", "--print-role", rule=None
+    )
+    assert (result.returncode, result.stdout) == (0, "docker-compose.primary.yml\n")
+    assert calls == []
+
+
+def test_installer_checks_the_replication_rule_before_installing() -> None:
+    text = (LAUNCHD_DIR / "install.sh").read_text()
+    check = text.index('scripts/configure_pg_hba.sh" --check')
+    assert check < text.index("# --- Install")
 
 
 def test_hrserv_script_refuses_an_unknown_argument(tmp_path: Path) -> None:

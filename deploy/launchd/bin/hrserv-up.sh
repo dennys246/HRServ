@@ -33,7 +33,8 @@
 #
 # It also stops before it touches Docker when this node's replication rule,
 # docker/postgres/node/pg_hba.conf, is missing or malformed
-# (scripts/configure_pg_hba.sh --check).
+# (scripts/configure_pg_hba.sh --check). That reports the file; the containers
+# Docker restarted on its own keep running with whatever it holds.
 #
 # Invoked by com.hrfunc.hrserv.plist. Without --print-role it restarts the
 # stack, so it is not for interactive use.
@@ -83,10 +84,12 @@ if [[ $# -eq 1 && "$1" == "--print-role" ]]; then
 fi
 [[ $# -eq 0 ]] || die "unknown argument: $1"
 
-# Who may replicate from this node is one line in a file git ignores. Check it before the
-# stack is touched: Postgres starts happily on an empty file, or on one with an extra rule.
+# Who may replicate from this node is one line in a file git ignores, and Postgres starts
+# happily on an empty one, or on one with an extra rule. This reports such a file; it does
+# not keep it from loading. Docker's restart policy has already started the containers, and
+# they stay as they are: launchd runs this again every 30 seconds until the file is sound.
 "$HRSERV_DIR/scripts/configure_pg_hba.sh" --check \
-    || die "this node's replication rule is missing or malformed. The stack was not touched."
+    || die "this node's replication rule is missing or malformed. The stack was left as Docker started it."
 
 compose() {
     "$DOCKER_BIN" compose \

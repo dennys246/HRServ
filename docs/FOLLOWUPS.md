@@ -28,9 +28,9 @@ boot under the old script. Move the node's replication rule first (next entry), 
 drill also proves the boot script's check of it; `scripts/configure_pg_hba.sh --check` must
 pass before each reboot. Then delete this entry.
 
-## The production Mac's replication rule is still an edit of `pg_hba.conf`
+## Nodes whose replication rule is still an edit of `pg_hba.conf`
 
-**Where:** `docker/postgres/pg_hba.conf` on big-mac-mini, as checked out there.
+**Where:** `docker/postgres/pg_hba.conf` as checked out on big-mac-mini and on jib-jab.
 
 **Symptom:** A node's replication rule now lives in `docker/postgres/node/pg_hba.conf`,
 which git ignores and the tracked `pg_hba.conf` includes. A node set up before that has the
@@ -39,13 +39,32 @@ and git suggests committing or stashing it. A commit would publish the node's ru
 public repository. A stash or discard leaves the node with no rule file at all, and
 Postgres then refuses to start at its next restart.
 
-**Why deferred:** Moving it restarts Postgres twice on the production primary, a few
-seconds each, which the owner does by hand at a quiet time.
+**Why deferred:** Moving the production primary restarts its Postgres twice, a few seconds
+each, which the owner does by hand at a quiet time. jib-jab has no running stack, so it
+moves without a restart, before it is seeded.
 
-**Resolve when:** before the next pull on that Mac, and before the first replica is seeded.
-Follow `docs/OPERATIONS.md` §"Moving a node whose replication rule is an edit of
-`pg_hba.conf`", then delete this entry and the "Until a node has moved" part of the rule in
-`AGENTS.md`.
+**Resolve when:** before the next pull on either node, and before the first replica is
+seeded. Follow `docs/OPERATIONS.md` §"Moving a node whose replication rule is an edit of
+`pg_hba.conf`" on each. A node is done when `scripts/configure_pg_hba.sh --check` passes
+there and `git status --short` prints nothing. When both are, delete this entry and the
+"A node has not moved" part of the rule in `AGENTS.md`.
+
+## Nothing checks a node's replication rule between boots
+
+**Where:** `docker/postgres/node/pg_hba.conf`; `scripts/configure_pg_hba.sh --check`.
+
+**Symptom:** The rule file is ignored by git, so a line added to it by hand shows in no
+diff. Postgres loads it at the next reload or restart. `--check` refuses such a file, but
+only the boot scripts and the installer run it, and at boot it reports the file without
+stopping Postgres loading it: Docker's restart policy starts the containers first. A rule
+added by hand can therefore be in force until someone runs the check.
+
+**Why deferred:** Whoever can edit that file can already read `docker/.env` and the
+database, so this is detection, not a boundary. Stopping the stack on a bad file would take
+the primary down for a stray blank line (owner's decision, 2026-12-30: report only).
+
+**Resolve when:** a recurring job a person hears from exists to carry it. The nightly
+backup and its heartbeat are the obvious one: run `--check` there and fail the heartbeat.
 
 ## A Mac replica has no replication heartbeat
 

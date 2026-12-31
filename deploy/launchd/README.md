@@ -161,7 +161,9 @@ Two things can still put a node on the wrong database:
 
 - **A checkout older than this mechanism.** The script from before it ignores the file and
   boots the replica file. Never move `/opt/hrserv` back to such a commit; to run older code,
-  roll back the image instead (`hrserv:before-NN`).
+  roll back the image instead (`hrserv:before-NN`). The same holds for a commit from before
+  `docker/postgres/node/` existed: its `pg_hba.conf` is a placeholder Postgres refuses to
+  start on.
 - **The `dc` alias.** It names its compose file separately. `type dc` and
   `~/.hrserv/node.env` must name the same role file; nothing enforces it.
 

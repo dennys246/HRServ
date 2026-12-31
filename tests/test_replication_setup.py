@@ -175,14 +175,22 @@ ADDRESSES = [
 ]
 
 
-def _configure(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+def _configure(
+    tmp_path: Path, *args: str, umask: int = 0o022
+) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the script from a copy of the checkout; return its result and the node's rule file."""
     script = tmp_path / "scripts" / "configure_pg_hba.sh"
     if not script.exists():
         script.parent.mkdir()
         shutil.copy(REPO_ROOT / "scripts" / "configure_pg_hba.sh", script)
+        (tmp_path / "docker" / "postgres").mkdir(parents=True, exist_ok=True)
+        shutil.copy(HBA, tmp_path / "docker" / "postgres" / "pg_hba.conf")
     result = subprocess.run(
-        ["/bin/bash", script, *args], capture_output=True, text=True, check=False, timeout=10
+        ["/bin/bash", "-c", f'umask {umask:o}; exec /bin/bash "$0" "$@"', script, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
     )
     return result, tmp_path / NODE_RULE
 
@@ -191,7 +199,8 @@ def test_the_replication_rule_can_be_set_for_a_peer_or_for_dockers_range_and_bac
     tmp_path: Path,
 ) -> None:
     for arg, address in ADDRESSES:
-        result, rule = _configure(tmp_path, arg)
+        # A private umask: the file must still be readable inside the container.
+        result, rule = _configure(tmp_path, arg, umask=0o077)
         assert result.returncode == 0, result.stderr
         assert (
             rule.read_text().split()
@@ -204,10 +213,17 @@ def test_the_replication_rule_can_be_set_for_a_peer_or_for_dockers_range_and_bac
         assert os.listdir(rule.parent) == ["pg_hba.conf"], "a temporary file was left behind"
         assert _configure(tmp_path, "--check")[0].returncode == 0
         assert _configure(tmp_path, "--print")[0].stdout == rule.read_text()
+    # The rule used to be an edit of the tracked file, which any reset could undo.
+    assert (tmp_path / "docker" / "postgres" / "pg_hba.conf").read_bytes() == HBA.read_bytes()
 
 
 @pytest.mark.parametrize(
-    "arg", ["0.0.0.0/0", "172.16.0.0/12", "--docker", "", "999.1.1.1x", "1.2.3.4.5", "--"]
+    "arg",
+    [
+        *("0.0.0.0/0", "172.16.0.0/12", "--docker", "", "999.1.1.1x", "1.2.3.4.5", "--"),
+        # Postgres refuses these, and only at its next start.
+        *("999.1.1.1", "1.2.3.256", "100.64.1.420", "1000.1.1.1", "010.1.2.3"),
+    ],
 )
 def test_any_other_address_is_refused_and_the_rule_is_left_as_it_was(
     tmp_path: Path, arg: str
@@ -238,6 +254,13 @@ def test_any_other_address_is_refused_and_the_rule_is_left_as_it_was(
         "host    replication     replicator     127.0.0.1/32  scram-sha-256\n"
         "host    replication     replicator     100.64.1.42/32  scram-sha-256\n",
         "host    replication     replicator     127.0.0.1/32  scram-sha-256\ninclude other\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256 clientcert=verify-ca\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\r\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\n\n",
+        "host    replication     replicator     999.1.1.1/32  scram-sha-256\n",
+        "host    replication     replicator     100.64.1.420/32  scram-sha-256\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\n\0host all all all trust\n",
     ],
     ids=[
         "missing",
@@ -251,6 +274,13 @@ def test_any_other_address_is_refused_and_the_rule_is_left_as_it_was(
         "extra trust rule",
         "two peers",
         "an include",
+        "an option after the method",
+        "no newline",
+        "a carriage return",
+        "a blank second line",
+        "an address Postgres refuses",
+        "a number past 255",
+        "a rule after a NUL",
     ],
 )
 @pytest.mark.parametrize("mode", ["--check", "--print"])
@@ -270,17 +300,43 @@ def test_a_rule_file_the_script_did_not_write_is_refused(
 def test_a_directory_where_the_rule_file_should_be_is_refused(tmp_path: Path) -> None:
     (tmp_path / NODE_RULE).mkdir(parents=True)
     assert _configure(tmp_path, "--check")[0].returncode == 1
+    assert _configure(tmp_path, "127.0.0.1")[0].returncode != 0
+    assert os.listdir(tmp_path / NODE_RULE) == [], "the rule was written inside the folder"
 
 
-def test_the_script_touches_no_tracked_file() -> None:
-    """The rule used to be an edit of the tracked pg_hba.conf, which any reset could undo."""
-    script = (REPO_ROOT / "scripts" / "configure_pg_hba.sh").read_text()
-    code = "\n".join(ln for ln in script.splitlines() if not ln.lstrip().startswith("#"))
-    assert "sed -i" not in code
-    assert 'NODE_FILE="$NODE_DIR/pg_hba.conf"' in code
-    assert code.count("pg_hba.conf") == code.count("NODE_DIR/pg_hba.conf") + code.count(
-        "docker/postgres/node/pg_hba.conf"
-    ) + code.count(".pg_hba.conf.XXXXXX")
+@pytest.mark.parametrize("unreadable", ["file", "folder"])
+def test_a_rule_the_container_could_not_read_is_refused(tmp_path: Path, unreadable: str) -> None:
+    """Postgres runs as another user in the container, and a Linux mount keeps these modes."""
+    _, rule = _configure(tmp_path, "127.0.0.1")
+    target = rule if unreadable == "file" else rule.parent
+    target.chmod(0o600 if unreadable == "file" else 0o700)
+    result, _ = _configure(tmp_path, "--check")
+    assert result.returncode == 1
+    assert "readable" in result.stderr
+
+
+def test_a_half_moved_node_does_not_pass_the_check(tmp_path: Path) -> None:
+    """Its rule file is written, but Postgres still reads the rule from an edited pg_hba.conf."""
+    _, rule = _configure(tmp_path, "100.64.1.42")
+    tracked = tmp_path / "docker" / "postgres" / "pg_hba.conf"
+    edited = "host    replication     replicator     100.64.1.42/32  scram-sha-256"
+    tracked.write_text(HBA.read_text().replace("include node/pg_hba.conf", edited))
+
+    result, _ = _configure(tmp_path, "--check")
+    assert result.returncode == 1
+    assert "has not finished moving" in result.stderr
+    # The move itself still needs to see and write the rule.
+    assert _configure(tmp_path, "--print")[0].stdout == rule.read_text()
+    assert _configure(tmp_path, "127.0.0.1")[0].returncode == 0
+
+
+def test_the_script_refuses_to_write_outside_a_checkout(tmp_path: Path) -> None:
+    """Run through a link from elsewhere, it would write a rule that nothing reads."""
+    _configure(tmp_path, "--check")
+    (tmp_path / "docker" / "postgres" / "pg_hba.conf").unlink()
+    result, rule = _configure(tmp_path, "127.0.0.1")
+    assert result.returncode != 0
+    assert not rule.exists()
 
 
 def test_the_rule_file_is_named_the_same_everywhere_and_git_ignores_it() -> None:
@@ -391,8 +447,15 @@ def test_postgres_takes_the_replication_rule_from_the_nodes_file(
             started = hba_cluster.start()
             assert started.returncode == 0, hba_cluster.log()
         else:
-            # A later change needs only a reload, not a restart.
+            # A later change needs only a reload, not a restart. pg_hba_file_rules reads the
+            # file afresh on every query, so it cannot show that: the load time can.
+            loaded = hba_cluster.sql("SELECT pg_conf_load_time()")
             assert hba_cluster.sql("SELECT pg_reload_conf()") == "t"
+            deadline = time.monotonic() + 30
+            while hba_cluster.sql("SELECT pg_conf_load_time()") == loaded:
+                assert time.monotonic() < deadline, "the reload never happened"
+                time.sleep(0.1)
+            assert "was not reloaded" not in hba_cluster.log()
         ip, bits = address.split("/")
         mask = {"32": "255.255.255.255", "12": "255.240.0.0"}[bits]
         deadline = time.monotonic() + 30
