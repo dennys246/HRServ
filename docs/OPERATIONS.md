@@ -113,21 +113,21 @@ so it does not pick up `.env` changes or a rebuild. `dc up -d` does.
 To pull new code from `main`:
 ```bash
 cd /opt/hrserv
-git pull --ff-only origin main   # macOS: if it stops on hrserv-up.sh, do NOT stash or discard. See below
+git pull --ff-only origin main
 ls migrations/            # a new file? apply it now, before the build: see "Re-run a migration"
 dc build hrserv           # only if hrserv/ Python code changed
 dc up -d                  # compose detects changes and recreates only what's needed
 ```
 
+On macOS, run the guarded `--print-role` command from `deploy/launchd/README.md` §"This node's
+role" before and after the pull: it must name the same file both times. If the pull stops on a
+local change to `deploy/launchd/bin/hrserv-up.sh`, don't stash or discard it: that Mac's role is
+still an edit of the script, see §"Moving a node whose role is still an edit of the script" there.
+
 A new Postgres version in the role file is a config change too: `dc up -d` then restarts the
 database, and uploads fail for some seconds. Read its release notes first, and update a replica
 before its primary. Run `dc pull postgres` straight after `git pull`: a reboot in between would
 otherwise keep the node down until the download finishes.
-
-**If the pull stops on a local change to `deploy/launchd/bin/hrserv-up.sh`, don't do what git
-suggests.** That edit is the node's role, from before the role moved to `~/.hrserv/node.env`;
-stashing or discarding it makes the next boot start the replica's database. Follow
-`deploy/launchd/README.md` §"Moving a node whose role is still an edit of the script" instead.
 
 If the new code needs a value in `docker/.env` that the node doesn't have yet, add it before
 `dc up -d`: the old container is replaced either way, and `hrserv` won't start without it. The

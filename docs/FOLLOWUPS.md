@@ -8,23 +8,23 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
-## The production Mac still carries its role as a local edit
+## The Mac's new boot script has not been through a reboot
 
-**Where:** `COMPOSE_ROLE_FILE` in `deploy/launchd/bin/hrserv-up.sh` on big-mac-mini, as checked
-out there.
+**Where:** `deploy/launchd/bin/hrserv-up.sh` and `~/.hrserv/node.env` on big-mac-mini.
 
-**Symptom:** The boot script now reads the role from `~/.hrserv/node.env`, outside the
-repository, and refuses to start the stack without it. A Mac set up before that change has
-the role as an uncommitted edit of the script instead, which a pull or checkout can revert;
-the next boot would then start the other data volume as a replica.
+**Symptom:** The role moved out of the script into `~/.hrserv/node.env` on 2026-12-30, and
+`--print-role` printed the primary file there that day. launchd has not yet run the new script at boot, so
+the boot path itself is unproven.
 
-**Why deferred:** Moving it means dropping that local edit and pulling on the production
-primary, which the owner does by hand, at a quiet time.
+**Why deferred:** A reboot stops uploads for a few minutes and restarts Colima, which a
+co-tenant on that host also uses. The owner picks the time.
 
-**Resolve when:** the next deploy to the production Mac. Follow `deploy/launchd/README.md`
-§"Moving a node whose role is still an edit of the script", then delete this entry, the
-"If the command prints nothing" part of the role rule in `AGENTS.md`, and the "If the pull
-stops on a local change" paragraph in `docs/OPERATIONS.md`.
+**Resolve when:** the drill in `deploy/launchd/README.md` §"Verify with a deliberate reboot"
+has passed twice in a row. After each reboot, `logs/launchd-hrserv.log` must show a line
+dated after it with `role file: docker-compose.primary.yml`, `launchctl print
+system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` must report
+`"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
+boot under the old script. Then delete this entry.
 
 ## A Mac replica has no replication heartbeat
 
