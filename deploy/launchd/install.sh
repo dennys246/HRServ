@@ -187,14 +187,9 @@ done
 
 cat <<EOF
 
-Installed. This node boots from $ROLE_FILE. The daemons activate on the next boot — reboot deliberately and
-verify (see deploy/launchd/README.md §Verify):
-
-    sudo reboot
-    # after ~2-3 minutes, from another machine:
-    #   ssh in, then:
-    launchctl print system/com.hrfunc.colima | grep -E 'state|last exit'
-    tail -20 $HRSERV_DIR/logs/launchd-hrserv.log
+Installed. This node boots from $ROLE_FILE. The daemons activate on the next boot. Reboot
+deliberately and verify with the drill in deploy/launchd/README.md, section
+"Verify with a deliberate reboot": run its checks before the reboot too.
 
 The backup job, if installed, needs no reboot. Loading it runs nothing until 03:15:
     sudo launchctl bootstrap system /Library/LaunchDaemons/com.hrfunc.backup.plist

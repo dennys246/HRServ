@@ -580,18 +580,9 @@ chain.
 
 ### Verify with a deliberate reboot
 
-```bash
-docker context show    # note it — boot must leave it unchanged
-sudo reboot
-# Wait ~2-3 minutes, SSH back in (over Tailscale), and:
-launchctl print system/com.hrfunc.colima | grep -E 'state|last exit code'   # state = running
-launchctl print system/com.hrfunc.hrserv | grep -E 'state|last exit code'   # last exit code = 0
-tail -40 /opt/hrserv/logs/launchd-hrserv.log                                # healthy `compose ps` table
-dc ps                                                                        # all three services up, postgres healthy
-docker context show                                                          # same as before the reboot
-```
-
-Run the drill at least twice — boot races don't always fire on the first try.
+Run the drill in `deploy/launchd/README.md` §"Verify with a deliberate reboot", at least
+twice in a row: boot races don't always fire on the first try. That section holds the pass
+criteria. `last exit code = 0` alone is not one of them.
 
 ## Step 10 — Verify replication is healthy
 
