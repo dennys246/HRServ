@@ -3,10 +3,10 @@
 The macOS equivalent of the Linux boot orchestration
 (`deploy/hrserv.service` + `deploy/docker.service.d/wait-for-tailscale.conf`).
 Written for the Mac Mini (`big-mac-mini`). The reboot drill below passed there twice in a
-row on 2026-12-30, as a primary with a replica attached. A user was logged in at the
-console during the second run at least; the first was not recorded. A boot with nobody
-logged in and a boot after a power cut are untested on the current scripts
-(`docs/FOLLOWUPS.md`).
+row on 2026-12-30, as a primary with a replica attached, though a co-tenant's VM stayed down
+after it. A user was logged in at the console during the second run at least; the first
+was not recorded. A boot with nobody logged in and a boot after a power cut are untested on
+the current scripts (`docs/FOLLOWUPS.md`).
 
 Design goal, same as Linux: **a cold boot with nobody logged in ends with the
 stack healthy**, or fails *visibly and boundedly* — never an infinite silent
@@ -148,6 +148,14 @@ older script: stop.
 grep -q -- --print-role deploy/launchd/bin/hrserv-up.sh && deploy/launchd/bin/hrserv-up.sh --print-role
 ```
 
+Note every Colima profile that is running, co-tenants' included: each must be running
+again afterwards. It lists only profiles in the operator's default Colima home, so a
+co-tenant that keeps its VM elsewhere is not shown.
+
+```bash
+colima list
+```
+
 Note the context (the boot must not change it) and the time (the boot's log line must be
 later), then reboot:
 
@@ -203,6 +211,17 @@ curl -sS https://api.hrfunc.org/healthz
 docker context show
 # want: the same context as before the reboot (co-tenancy rule, item 4 above)
 ```
+
+Two minutes after ssh came back, check that every profile that was running before the
+reboot is running again:
+
+```bash
+colima list
+```
+
+HRServ passing is not enough: on 2026-12-30 it passed this drill while a co-tenant's VM
+stayed down. If a profile that was running is not, tell the owner. Don't start or stop it:
+HRServ never starts, stops or deletes a profile it didn't create (item 4 above).
 
 On a primary with a replica, also check the replica came back and can still reach it:
 
