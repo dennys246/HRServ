@@ -175,7 +175,8 @@ rules, and that it will not start at its next restart until they are fixed.
 
 The boot scripts run `--check` and report a file that is missing, empty or hand-edited
 (`logs/launchd-hrserv.log` on macOS, `systemctl status hrserv` on Linux). They do not stop
-Postgres loading it: Docker's restart policy has already started the containers. Nothing
+Postgres loading it: Docker's restart policy has already started the containers. On macOS
+launchd retries every 30 seconds, so repairing the file restarts the stack once. Nothing
 checks the file between boots (`docs/FOLLOWUPS.md`). Run `--check` before
 `systemctl restart hrserv`: a restart stops the stack first, and with a bad file it stays
 down.

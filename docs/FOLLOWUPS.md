@@ -46,7 +46,7 @@ moves without a restart, before it is seeded.
 **Resolve when:** before the next pull on either node, and before the first replica is
 seeded. Follow `docs/OPERATIONS.md` §"Moving a node whose replication rule is an edit of
 `pg_hba.conf`" on each. A node is done when `scripts/configure_pg_hba.sh --check` passes
-there and `git status --short` prints nothing. When both are, delete this entry and the
+there and `git status --short docker/postgres/pg_hba.conf` prints nothing. When both are, delete this entry and the
 "A node has not moved" part of the rule in `AGENTS.md`.
 
 ## Nothing checks a node's replication rule between boots

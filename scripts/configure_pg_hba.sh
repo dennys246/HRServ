@@ -58,7 +58,7 @@ HOW="scripts/configure_pg_hba.sh <peer-ip> | --docker-range | 127.0.0.1"
 
 check() {
     local line=""
-    if [ -L "$NODE_FILE" ] || [ ! -f "$NODE_FILE" ] || [ ! -r "$NODE_FILE" ]; then
+    if [ -L "$NODE_DIR" ] || [ -L "$NODE_FILE" ] || [ ! -f "$NODE_FILE" ] || [ ! -r "$NODE_FILE" ]; then
         echo "ERROR: cannot read $NODE_FILE, this node's replication rule." >&2
         echo "       Write it with: $HOW" >&2
         return 1
@@ -84,7 +84,7 @@ case "$1" in
         check
         # A node that is half moved has the file but still reads its rule from an edited
         # pg_hba.conf. --print leaves this out: the move needs it before that point.
-        if ! grep -qx 'include node/pg_hba.conf' "$REPO_ROOT/docker/postgres/pg_hba.conf"; then
+        if ! grep -qx 'include node/pg_hba.conf' "$REPO_ROOT/docker/postgres/pg_hba.conf" 2>/dev/null; then
             echo "ERROR: $REPO_ROOT/docker/postgres/pg_hba.conf does not include the rule file:" >&2
             echo "       this node has not finished moving to it (docs/OPERATIONS.md)." >&2
             exit 1
@@ -125,16 +125,16 @@ if [ -d "$NODE_FILE" ]; then
     exit 4
 fi
 mkdir -p "$NODE_DIR"
-if [ ! -w "$NODE_DIR" ]; then
-    echo "ERROR: cannot write in $NODE_DIR. If Docker created it (a compose up before this" >&2
-    echo "       script ran), remove it with: sudo rmdir $NODE_DIR" >&2
+# A folder of ours with the wrong mode is put right; one that is not ours is refused.
+if ! chmod 755 "$NODE_DIR" 2>/dev/null || [ ! -w "$NODE_DIR" ]; then
+    echo "ERROR: cannot write in $NODE_DIR: it belongs to someone else. If Docker created it" >&2
+    echo "       (a compose up before this script ran), remove it with: sudo rmdir $NODE_DIR" >&2
     exit 4
 fi
 
 # Write beside the target and rename, so a reader never sees half a file. The file must be
 # readable by the postgres user inside the container, which is not this user: mktemp alone
 # would leave it 0600.
-chmod 755 "$NODE_DIR"
 tmp="$(mktemp "$NODE_DIR/.pg_hba.conf.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 printf 'host    replication     replicator     %s  scram-sha-256\n' "$ADDRESS" > "$tmp"

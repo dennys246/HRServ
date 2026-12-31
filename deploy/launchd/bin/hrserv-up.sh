@@ -87,7 +87,8 @@ fi
 # Who may replicate from this node is one line in a file git ignores, and Postgres starts
 # happily on an empty one, or on one with an extra rule. This reports such a file; it does
 # not keep it from loading. Docker's restart policy has already started the containers, and
-# they stay as they are: launchd runs this again every 30 seconds until the file is sound.
+# they stay as they are: launchd runs this again every 30 seconds until the file is sound,
+# and then restarts the stack once.
 "$HRSERV_DIR/scripts/configure_pg_hba.sh" --check \
     || die "this node's replication rule is missing or malformed. The stack was left as Docker started it."
 

@@ -315,6 +315,15 @@ def test_a_rule_the_container_could_not_read_is_refused(tmp_path: Path, unreadab
     assert "readable" in result.stderr
 
 
+def test_a_linked_rule_folder_is_refused(tmp_path: Path) -> None:
+    """Docker mounts the folder itself, so a link to somewhere else would mount as a link."""
+    _, rule = _configure(tmp_path, "127.0.0.1")
+    elsewhere = tmp_path / "elsewhere"
+    rule.parent.rename(elsewhere)
+    rule.parent.symlink_to(elsewhere)
+    assert _configure(tmp_path, "--check")[0].returncode == 1
+
+
 def test_a_half_moved_node_does_not_pass_the_check(tmp_path: Path) -> None:
     """Its rule file is written, but Postgres still reads the rule from an edited pg_hba.conf."""
     _, rule = _configure(tmp_path, "100.64.1.42")
@@ -455,7 +464,6 @@ def test_postgres_takes_the_replication_rule_from_the_nodes_file(
             while hba_cluster.sql("SELECT pg_conf_load_time()") == loaded:
                 assert time.monotonic() < deadline, "the reload never happened"
                 time.sleep(0.1)
-            assert "was not reloaded" not in hba_cluster.log()
         ip, bits = address.split("/")
         mask = {"32": "255.255.255.255", "12": "255.240.0.0"}[bits]
         deadline = time.monotonic() + 30
@@ -463,6 +471,7 @@ def test_postgres_takes_the_replication_rule_from_the_nodes_file(
             assert time.monotonic() < deadline, hba_cluster.sql(RULES_FROM_NODE_FILE)
             time.sleep(0.1)
         assert hba_cluster.sql(BROKEN_RULES) == "0"
+        assert "was not reloaded" not in hba_cluster.log()
 
 
 @pytest.mark.parametrize("state", ["no folder", "empty folder", "not a rule"])

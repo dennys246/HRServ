@@ -32,10 +32,11 @@ HRServ is live and holds researchers' submissions.
   Never check out a commit from before `--print-role` existed: that script ignores the file and boots the replica file.
 - **Never run `git clean -x`, `git clean -X` or `git stash -a` on a node.** They delete what git ignores there: `docker/.env`
   and `docker/postgres/node/`, the node's secrets and its replication rule. Without the rule Postgres will not start. Never
-  check out a commit from before `docker/postgres/node/` existed, for the same reason: roll back the image instead.
+  check out a commit from before `docker/postgres/node/` existed: its `pg_hba.conf` is a placeholder Postgres will not
+  start on. Roll back the image instead.
   - A node has not moved to that rule file while `scripts/configure_pg_hba.sh --check` fails there, or
-    `git status --short docker/postgres/pg_hba.conf` prints anything. Its rule is then an uncommitted edit of that file:
-    never commit, stash, reset or discard it. Stop and tell the owner, who moves the node with
+    `git status --short docker/postgres/pg_hba.conf` prints anything. Its rule may then still be an uncommitted edit of
+    `docker/postgres/pg_hba.conf`: never commit, stash, reset or discard it. Stop and tell the owner, who moves the node with
     [docs/OPERATIONS.md](docs/OPERATIONS.md) §"Moving a node whose replication rule is an edit of `pg_hba.conf`".
 - **Don't run `scripts/promote_replica.sh --confirm`.** It makes a node accept uploads and can't be undone.
   Only the owner runs it, during a real failover ([docs/FAILOVER.md](docs/FAILOVER.md)).
