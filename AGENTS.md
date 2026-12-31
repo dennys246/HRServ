@@ -35,7 +35,8 @@ HRServ is live and holds researchers' submissions.
   check out a commit from before `docker/postgres/node/` existed: its `pg_hba.conf` is a placeholder Postgres will not
   start on. Roll back the image instead.
   If `scripts/configure_pg_hba.sh --check` fails on a node, or `git status --short docker/postgres/pg_hba.conf` prints
-  anything there, stop and tell the owner: never commit, stash, reset or discard that file.
+  anything there, stop and tell the owner: never commit, stash, reset or discard that file. An edit of it may be the
+  node's only copy of its rule, and can hold a real address.
 - **Don't run `scripts/promote_replica.sh --confirm`.** It makes a node accept uploads and can't be undone.
   Only the owner runs it, during a real failover ([docs/FAILOVER.md](docs/FAILOVER.md)).
 - **Never switch a node to the other role's compose file,** except while re-seeding it as a replica. Each file has its own

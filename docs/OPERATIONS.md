@@ -126,8 +126,9 @@ still an edit of the script, see §"Moving a node whose role is still an edit of
 
 Never run `git clean -x`, `git clean -X` or `git stash -a` on a node: they delete `docker/.env` and the node's
 replication rule (below), which git ignores. If the pull stops on a local change to
-`docker/postgres/pg_hba.conf`, don't commit, stash or discard it: that node's rule is still an
-edit of the file, see §"Moving a node whose replication rule is an edit of `pg_hba.conf`".
+`docker/postgres/pg_hba.conf`, don't commit, stash or discard it. That node's rule may still be
+an edit of the file: stop and tell the owner (§"Moving a node whose replication rule is an edit
+of `pg_hba.conf`").
 
 A new Postgres version in the role file is a config change too: `dc up -d` then restarts the
 database, and uploads fail for some seconds. Read its release notes first, and update a replica
@@ -186,12 +187,12 @@ The line can hold a real address: never paste it into a PR, issue or commit.
 ### Moving a node whose replication rule is an edit of `pg_hba.conf`
 
 A node set up before the rule file existed has its rule as an uncommitted edit of the tracked
-`docker/postgres/pg_hba.conf`. A pull stops on it. big-mac-mini and jib-jab had both moved by
-2026-12-31, so no known node is in this state; this stays for a checkout that turns up from
-before then. Move the node in this order: every state
-below survives a restart or a reboot. On a node with a running stack it restarts Postgres
-twice, a few seconds each, and a primary refuses uploads meanwhile. Ask the owner before
-starting on a production node.
+`docker/postgres/pg_hba.conf`. A pull stops on it. No known node is in this state: big-mac-mini
+and jib-jab moved on 2026-12-30. This stays for a checkout that turns up from before the rule
+file, and for a move that stopped half way (`--check` says so). Only the owner starts it on a
+production node. The order matters: every state below survives a restart or a reboot. On a
+node with a running stack it restarts Postgres twice, a few seconds each, and a primary
+refuses uploads meanwhile.
 
 1. Record what the node has now. On macOS also run the role check (`deploy/launchd/README.md`
    §"This node's role") here and again at the end:

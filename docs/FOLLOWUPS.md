@@ -25,8 +25,25 @@ dated after it with `role file: docker-compose.primary.yml`, `launchctl print
 system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` must report
 `"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
 boot under the old script. The node's replication rule moved to its own file on
-2026-12-31, so the drill also proves the boot script's check of it:
+2026-12-30, so the drill also proves the boot script's check of it:
 `scripts/configure_pg_hba.sh --check` must pass before each reboot. Then delete this entry.
+
+## jib-jab's systemd unit predates the replication rule check
+
+**Where:** `/etc/systemd/system/hrserv.service` on jib-jab.
+
+**Symptom:** jib-jab's replication rule moved to `docker/postgres/node/pg_hba.conf` on
+2026-12-30, as reported by the session that did it; it has not been re-checked on the node.
+The unit systemd runs there is a copy from before `ExecStartPre=... --check` existed, so a
+boot does not report a missing or malformed rule file.
+
+**Why deferred:** Installing the unit needs sudo, which the owner does while setting the
+node up as a replica.
+
+**Resolve when:** the unit is installed in `docs/NEW_NODE_SETUP.md` Step 9.5.iii. Done when,
+on jib-jab, `systemctl show hrserv -p ExecStartPre` names `configure_pg_hba.sh --check`,
+`scripts/configure_pg_hba.sh --check` passes and `git status --short
+docker/postgres/pg_hba.conf` prints nothing. Then delete this entry.
 
 ## Nothing checks a node's replication rule between boots
 
