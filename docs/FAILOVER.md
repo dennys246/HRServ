@@ -3,7 +3,6 @@
 > **STATUS (2026-12-30): there is a replica to promote; the README's "Current status" says
 > which machine.** The script and restart behavior are tested against a real primary and
 > standby (`tests/test_promote_replica.py`), but no production node has ever been promoted.
-> `docs/FOLLOWUPS.md` lists what is still unproven on the replica.
 >
 > **Never point `api.hrfunc.org` at a replica that has not been promoted.** Its `/healthz` is
 > green, but it refuses every upload.

@@ -58,45 +58,6 @@ primary.
 **Resolve when:** a Mac is first set up as a replica. Fix: a launchd job like
 `com.hrfunc.backup.plist`, every 5 minutes, installed only where `~/.hrserv/replica.env` exists.
 
-## The replica has not been through a reboot
-
-**Where:** `hrserv.service` and its drop-in `hrserv.service.d/role.conf` on jib-jab.
-
-**Symptom:** The unit was installed and enabled on 2026-12-30, after the stack had been started
-by hand. It has not yet brought the replica up at boot.
-
-**Why deferred:** A reboot also restarts the other services on that machine, so the owner picks
-the time.
-
-**Resolve when:** two reboots in a row (`uptime -s`) have passed all of these, with nobody
-touching the node:
-
-- `systemctl is-active hrserv` says `active`; wait while it says `activating`. `failed` counts
-  as a failure even if the containers run, because Docker restarts them by itself.
-- `dc ps` shows all three containers up, and `postgres` and `hrserv` healthy.
-- The `/healthz` call in `docs/NEW_NODE_SETUP.md` Step 11 answers `"status":"ok"` and
-  `"node_role":"replica"`.
-- `scripts/check_replica.sh` prints nothing and exits 0.
-- `docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' hrserv-postgres-1` names
-  `hrserv_pg_data_replica`. (Never without `-f`: the full output holds the passwords.)
-
-Then delete this entry.
-
-## No external monitor on the replica's `/healthz`
-
-**Where:** `hrserv-1.hrfunc.org`; `docs/MONITORING.md` §"Per-node monitors".
-
-**Symptom:** jib-jab's tunnel has a route for that name, but the name has no DNS record, so no
-monitor can reach it. The heartbeat covers replication and a dead machine, but not a broken
-HRServ app or tunnel there, which would show up only during a failover.
-
-**Why deferred:** It needs the Cloudflare and UptimeRobot dashboards, which the owner uses.
-
-**Resolve when:** a proxied CNAME for `hrserv-1` points at that tunnel's
-`<uuid>.cfargotunnel.com`, `curl -sS https://hrserv-1.hrfunc.org/healthz` answers
-`"node_role":"replica"`, and an email-only monitor watches it. Then update the sentence in
-`docs/MONITORING.md` and the monitoring one in the README, and delete this entry.
-
 ## The old primary's volume is still on jib-jab
 
 **Where:** the Docker volume `hrserv_pg_data_primary` on jib-jab.
@@ -108,10 +69,9 @@ HRServ app or tunnel there, which would show up only during a failover.
 from 2026-12-30 (not the older one in `/var/backups/legacy-hrfuncdb/`, which is another
 database). It costs almost no disk.
 
-**Resolve when:** the replica has passed its reboots and the owner has confirmed that the dumps,
-which restored cleanly in a test, are enough. Then remove that one volume by name, never with
-`down -v`, **on jib-jab only: on big-mac-mini the same name is the live database.** Check
-`hostname` first. Delete this entry and the warning in `docs/FAILOVER.md`.
+**Resolve when:** the owner has confirmed that the dumps, which restored cleanly in a test, are
+enough. Then remove that one volume by name, never with `down -v`, **on jib-jab only: on
+big-mac-mini the same name is the live database.** Check `hostname` first. Delete this entry and the warning in `docs/FAILOVER.md`.
 
 ## Postgres bridge IP range broadened beyond docker default
 
@@ -132,17 +92,6 @@ range. Both are easy to fix in pg_hba.conf after the fact.
 ---
 
 # Added 2026-05-12 — surfaced by Phase 2b parallel reviews
-
-## External monitoring / alerting on /healthz
-
-**Status:** Per the README, UptimeRobot → Pushover watches `/healthz` since
-2026-07-15.
-
-**Still open:** the production monitor should match `"node_role":"primary"`, not just
-`"status":"ok"`. A healthy replica answers `ok` while refusing every upload, so the check
-would stay green if the hostname ever pointed at one. See `docs/MONITORING.md`.
-
-**Resolve when:** next time anyone opens the UptimeRobot dashboard (5 minutes).
 
 ## Tailscale SSH can let the primary into its backup peers
 

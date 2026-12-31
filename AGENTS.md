@@ -92,7 +92,8 @@ The owner set these as hard rules.
   "Payload too large") and never leak stack traces, table names or paths.
 - **Log with** `logging.getLogger("hrserv.<module>")`. Only command-line scripts print.
 - **Don't break what others rely on** without checking `hrfunc-web`: the upload contract in [README.md](README.md), and the
-  `/healthz` body (`status`, `node_role`) and CORS origins, which the site's status indicator and uptime alerts read.
+  `/healthz` body (`status`, `db`, `node_role`) and CORS origins, which the site's status indicator and uptime alerts
+  read. The production alert matches the raw text, so field order and spacing count: [docs/MONITORING.md](docs/MONITORING.md).
 
 ## Tests
 

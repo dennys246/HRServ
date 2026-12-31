@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import asyncpg
@@ -59,6 +60,24 @@ async def test_healthz_replica_on_a_standby_is_healthy(postgres_pair: PostgresPa
         r = await client.get("/healthz")
     assert r.status_code == 200
     assert r.json() == {"status": "ok", "db": True, "node_role": "replica"}
+
+
+async def test_the_production_monitors_keyword_fits_a_healthy_primary_only(
+    client_primary: AsyncClient, postgres_pair: PostgresPair
+) -> None:
+    """The alert searches the raw text, so spacing and field order count too."""
+    guide = (Path(__file__).resolve().parent.parent / "docs" / "MONITORING.md").read_text()
+    keywords = [ln for ln in guide.splitlines() if ln.startswith('"status":')]
+    assert len(keywords) == 1, "docs/MONITORING.md must give the keyword once, on its own line"
+    keyword = keywords[0]
+
+    assert keyword in (await client_primary.get("/healthz")).text, (
+        "the live monitor would page: change it in UptimeRobot too (docs/MONITORING.md)"
+    )
+    async with _node(NodeRole.REPLICA, postgres_pair.dsn("standby")) as client:
+        assert keyword not in (await client.get("/healthz")).text, "a replica refuses uploads"
+    async with _node(NodeRole.PRIMARY, postgres_pair.dsn("standby")) as client:
+        assert keyword not in (await client.get("/healthz")).text
 
 
 async def test_healthz_primary_role_on_a_standby_is_not_healthy(

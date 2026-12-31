@@ -402,9 +402,10 @@ ready when needed.
 3. Docker tab → copy the long token after `--token`
 4. Save to password manager as `HRSERV_2_TUNNEL_TOKEN`. Paste into
    `docker/.env` as `TUNNEL_TOKEN`.
-5. **Do NOT add a public hostname for this tunnel yet.** During normal
-   operation the replica's tunnel is connected but unused. Failover adds
-   the public-hostname route to it.
+5. **Do NOT add `api.hrfunc.org` to this tunnel.** During normal operation
+   the replica's tunnel takes no uploads; failover adds that route. Do add
+   this node's own `<node>.hrfunc.org`, `/healthz` only, and its monitor:
+   `docs/MONITORING.md` §"Per-node monitors".
 
 ## Step 9 — Bring up the stack
 
@@ -521,10 +522,20 @@ A promotion does not change this setting; only re-seeding the node as a replica 
 ```bash
 sudo reboot
 # Wait ~60-90 seconds, then SSH back in and:
-systemctl status hrserv          # active (exited) — stack came up clean
-docker compose -f docker/docker-compose.replica.yml ps   # all three healthy
+uptime -s                        # it really rebooted
+systemctl is-active hrserv       # active; wait while it says activating
+cd /opt/hrserv
+docker compose -f docker/docker-compose.replica.yml ps   # all three up; postgres and hrserv healthy
+docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' hrserv-postgres-1   # hrserv_pg_data_replica
 journalctl -u docker -b 0 | grep 'tailscale wait'        # drop-in fired at boot
 ```
+
+Touch nothing before you check. `failed` is a failure even if the containers run, because
+Docker also restarts them by itself. Don't run `docker inspect` without `-f`: its full output
+holds the passwords. Once the replica is set up, also run the `/healthz` call in Step 11 and
+`scripts/check_replica.sh`, which must print nothing and exit 0. Do the drill twice in a row:
+boot races don't always show the first time. On a Path B node, use the primary file and
+expect `hrserv_pg_data_primary`.
 
 If `hrserv.service` is `failed` after reboot, see
 `docs/NETWORK_TROUBLESHOOTING.md` "SSH from Mac to jib-jab is hanging" — the

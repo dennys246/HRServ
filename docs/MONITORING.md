@@ -1,9 +1,9 @@
 # Monitoring HRServ
 
-What to monitor, recommended tools, alerting thresholds. The external
-`/healthz` monitors (UptimeRobot, alerting through Pushover) were set up
-alongside the July 2026 move; the README has the current status. Under "Beyond
-uptime", only the replica heartbeat is automatic.
+What to monitor, recommended tools, alerting thresholds. The external `/healthz`
+monitors run in UptimeRobot: production, and one per machine. The table in §"Per-node
+monitors" says how each must be set. Under "Beyond uptime", only the replica
+heartbeat is automatic.
 
 ## The single most important monitor
 
@@ -17,9 +17,17 @@ was busy for 3 seconds, in which case uploads are being refused with "Server is 
 
 `/healthz` answers 503 when the database is down, or when it doesn't match the node's role: a
 "primary" on a read-only standby, or a "replica" on a database that isn't one. It is still
-green on a healthy replica, which refuses uploads. So the production monitor must alert on
-**both** a status other than 200 and a missing `"node_role":"primary"`. The keyword alone is
-not enough: a primary whose database is down still says `primary`, with a 503.
+green on a healthy replica, which refuses uploads. So the production monitor must alert when
+this text is missing, exactly as written:
+
+```
+"status":"ok","db":true,"node_role":"primary"
+```
+
+`"status":"ok"` alone would pass on a replica, and `"node_role":"primary"` alone on a primary
+whose database is down. `tests/test_health.py` pins the text to what the app sends, but can't
+see UptimeRobot: if the text has to change, the owner must edit the PROD monitor when the new
+code is deployed, or it pages. Changing `"status":"ok"` affects the per-machine monitors too.
 
 Recommended (any of these work; pick whichever you'll actually keep
 running):
@@ -37,13 +45,12 @@ Setup (UptimeRobot example):
    - Type: Keyword
    - URL: `https://api.hrfunc.org/healthz`
    - Interval: 5 minutes
-   - Alert when the keyword `"node_role":"primary"` is missing, and on a 503
-     (HRServ answers 503 when its database is down or doesn't match its role)
-3. Alert contacts: your email + SMS
+   - Alert when the keyword above is missing
+3. Alert contacts: Pushover + email
 4. Add a second monitor for `https://hrfunc.org/` (or `www.hrfunc.org/`)
    — covers the frontend's availability too
 
-Result: 5+ minutes of downtime → email/SMS. Resolves itself when health
+Result: 5+ minutes of downtime → an alert. Resolves itself when health
 returns.
 
 ## The upload route
@@ -79,22 +86,25 @@ monitoring-only hostname named for the machine:
    `hrserv-1`), domain `hrfunc.org`, **path `healthz`**, service `HTTP` →
    `hrserv:8000`. The path restriction 404s everything else at the edge. Leave
    the `api.hrfunc.org` route alone: moving it is a failover action.
+   If the tunnel already has the route but the name doesn't resolve, add only the DNS record:
+   a proxied CNAME from `<node>` to `<that tunnel's UUID>.cfargotunnel.com`.
 2. Verify: `curl -sS https://<node>.hrfunc.org/healthz`. `node_role` should be the role
    that machine currently has.
 3. UptimeRobot: Keyword monitor, keyword `"status":"ok"` (alert when
    missing), 5-min interval, 2 consecutive failures before alerting.
 
 `hrserv-2.hrfunc.org` (big-mac-mini) exists, and the upload page's status indicator
-polls it too. `hrserv-1.hrfunc.org` (jib-jab) does not yet (`docs/FOLLOWUPS.md`).
+polls it too. `hrserv-1.hrfunc.org` (jib-jab) exists too.
 
 Keep alerts distinguishable — a replica blip must not read like production
 down at 3am:
 
-| Monitor name | URL | Alert contacts | Severity |
-|---|---|---|---|
-| HRServ PROD | `https://api.hrfunc.org/healthz` | Pushover + email | SEV1 — wake up Denny |
-| One per machine | `https://<node>.hrfunc.org/healthz` | email only | SEV2 — business hours |
-| Frontend | `https://hrfunc.org/` | Pushover + email | SEV1 |
+| Monitor name | URL | Keyword | Alert contacts | Severity |
+|---|---|---|---|---|
+| HRServ PROD | `https://api.hrfunc.org/healthz` | the full text above | Pushover + email | SEV1 — wake up Denny |
+| HRServ big-mac-mini | `https://hrserv-2.hrfunc.org/healthz` | `"status":"ok"` | email only | SEV2 — business hours |
+| HRServ jib-jab | `https://hrserv-1.hrfunc.org/healthz` | `"status":"ok"` | email only | SEV2 — business hours |
+| Frontend (recommended) | `https://hrfunc.org/` | none | Pushover + email | SEV1 |
 
 Pushover hookup: use UptimeRobot's native Pushover alert contact if the
 plan offers it; otherwise Pushover's email gateway (a `@pomail.net`
@@ -103,7 +113,13 @@ tier.
 
 After a failover the monitors need no edits: the PROD monitor
 follows the hostname, and per-machine monitors don't encode a role. Check that the new
-primary has a per-machine monitor. Expect reboot drills on a node to trip its
+primary has a per-machine monitor.
+
+**The old primary's monitor stays down until that machine is rebuilt. If it turns green before
+`docs/FAILOVER.md` Step 7, the machine has probably come back as a second primary:** do Step 1,
+items 2 and 3, at once. No monitor says so directly.
+
+Expect reboot drills on a node to trip its
 per-node monitor briefly — that's the alert chain working, not an
 incident.
 
@@ -234,7 +250,7 @@ Until you've run the system for a while and have a sense of normal:
 
 | Alert | Threshold | Severity |
 |---|---|---|
-| `/healthz` returns non-200 | 2+ consecutive checks (~10 min) | SEV1 — wake up Denny |
+| PROD keyword missing | 2+ consecutive checks (~10 min) | SEV1 — wake up Denny |
 | Tunnel "Inactive" in Cloudflare dashboard | 5 min | SEV2 |
 | `hrf_submissions` no new rows | 7+ days during active period | SEV3 — investigate during normal hours |
 | Disk on the primary < 5GB free | once | SEV2 |
