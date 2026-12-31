@@ -264,7 +264,10 @@ the co-tenants' entries.
 **Never commit this change.** This repo is public, and the substituted file holds
 a real tailnet IP. Keep the committed `pg_hba.conf` as the placeholder template and
 record the value in your password manager or private notes. The file stays dirty in
-git on that node, so re-run `configure_pg_hba.sh` if a pull or checkout reverts it.
+git on that node, and a stash, reset or discard puts the placeholder back without a word:
+see `docs/OPERATIONS.md` §"Restart a service after a config change" before any git
+operation there. If that has already happened, re-run `configure_pg_hba.sh` with the same
+value before Postgres next restarts.
 
 ## Step 5 — On the current primary: ensure a replication slot exists
 
@@ -419,6 +422,9 @@ Postgres will crash-loop on startup — the committed
 ```bash
 ./scripts/configure_pg_hba.sh 127.0.0.1
 ```
+
+On a node that already serves a replica this is the wrong value: it locks the replica
+out. Use the value recorded for that node.
 
 `127.0.0.1` is the parking value per the file's own header — parses
 cleanly, authorizes no real replication peer. The real peer IP replaces it

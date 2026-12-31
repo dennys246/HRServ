@@ -24,29 +24,46 @@ has passed twice in a row. After each reboot, `logs/launchd-hrserv.log` must sho
 dated after it with `role file: docker-compose.primary.yml`, `launchctl print
 system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` must report
 `"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
-boot under the old script. Then delete this entry.
+boot under the old script. Before each reboot, check the `replication` line of
+`docker/postgres/pg_hba.conf` is not the placeholder (see the next entry). Then delete this
+entry.
 
-## A pull can stop on a node's `pg_hba.conf`, and git then suggests discarding it
+## A git operation on a node can lose its `pg_hba.conf` rule
 
 **Where:** `docker/postgres/pg_hba.conf`, as edited on each node by
 `scripts/configure_pg_hba.sh`.
 
 **Symptom:** The committed file holds a placeholder that is not a valid address, and each
-node replaces it with its replication peer. That value is an uncommitted edit of a tracked
-file, so a pull that changes the file stops and suggests stashing or discarding it. Either
-puts the placeholder back. Postgres reads the file when it starts, so nothing fails until
-its next restart, and then the database does not come up and every upload is refused. A
-stash that is re-applied badly can instead leave the wrong peer allowed.
+node replaces it with its own replication rule: a peer's address, Docker's range on a macOS
+primary, or `127.0.0.1` where there is no replica. That value is an uncommitted edit of a
+tracked file:
+
+- A pull that changes the file stops, and git suggests committing or stashing the edit. A
+  commit would publish the node's address in a public repository.
+- A `git stash`, `git reset --hard` or `git checkout -- .` run for any other reason removes
+  the edit without saying so, and puts the placeholder back.
+- A stash re-applied after a pull can leave conflict markers in the file.
+
+The running Postgres keeps the rules it loaded, so nothing fails until its next restart or
+the node's next reboot. Then the database does not come up: on a primary every upload is
+refused, and on a replica streaming stops until its slot is lost and it must be re-seeded.
+The documented first-boot value, `127.0.0.1`, starts a primary again but locks its replica
+out, and nothing on the node records which value it had.
 
 **Why deferred:** Found 2026-12-30 in the review of the Mac role move, which fixed the same
 pattern for the boot script. The real fix is the same: keep the node's value outside the
-repository and mount a generated file, so no git operation can touch it. That changes both
-role compose files and the setup of every node, while the first replica is being set up.
-`docs/OPERATIONS.md` §"Restart a service after a config change" warns about it at pull time meanwhile.
+repository, so no git operation can touch it. Postgres 16 can `include` a one-line file from
+the tracked `pg_hba.conf`; that keeps later changes to the other rules flowing to nodes,
+which a fully generated file would not. Whatever is chosen must still refuse to start on a
+node nobody configured. It changes the template, both role compose files, the script, its
+tests and the setup docs, and each node needs a migration with a Postgres restart, so the
+owner decides when. `docs/OPERATIONS.md` §"Restart a service after a config change" has a
+before-and-after check meanwhile.
 
-**Resolve when:** the next change to `docker/postgres/pg_hba.conf` is proposed (it must not
-merge before this is fixed or the nodes are prepared for it), or once the first replica is
-streaming, whichever comes first.
+**Resolve when:** before the next change to `docker/postgres/pg_hba.conf` merges, or once
+the first replica is streaming, whichever comes first. `tests/test_replication_setup.py`
+fails on any change to the file until then. Fixing it before the replica is seeded means
+one live node to migrate instead of two.
 
 ## A Mac replica has no replication heartbeat
 
