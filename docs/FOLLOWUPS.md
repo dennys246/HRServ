@@ -24,30 +24,9 @@ has passed twice in a row. After each reboot, `logs/launchd-hrserv.log` must sho
 dated after it with `role file: docker-compose.primary.yml`, `launchctl print
 system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` must report
 `"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
-boot under the old script. Move the node's replication rule first (next entry), so the
-drill also proves the boot script's check of it; `scripts/configure_pg_hba.sh --check` must
-pass before each reboot. Then delete this entry.
-
-## Nodes whose replication rule is still an edit of `pg_hba.conf`
-
-**Where:** `docker/postgres/pg_hba.conf` as checked out on big-mac-mini and on jib-jab.
-
-**Symptom:** A node's replication rule now lives in `docker/postgres/node/pg_hba.conf`,
-which git ignores and the tracked `pg_hba.conf` includes. A node set up before that has the
-rule as an uncommitted edit of the tracked file instead. Its next pull stops on that file,
-and git suggests committing or stashing it. A commit would publish the node's rule in a
-public repository. A stash or discard leaves the node with no rule file at all, and
-Postgres then refuses to start at its next restart.
-
-**Why deferred:** Moving the production primary restarts its Postgres twice, a few seconds
-each, which the owner does by hand at a quiet time. jib-jab has no running stack, so it
-moves without a restart, before it is seeded.
-
-**Resolve when:** before the next pull on either node, and before the first replica is
-seeded. Follow `docs/OPERATIONS.md` §"Moving a node whose replication rule is an edit of
-`pg_hba.conf`" on each. A node is done when `scripts/configure_pg_hba.sh --check` passes
-there and `git status --short docker/postgres/pg_hba.conf` prints nothing. When both are, delete this entry and the
-"A node has not moved" part of the rule in `AGENTS.md`.
+boot under the old script. The node's replication rule moved to its own file on
+2026-12-30, so the drill also proves the boot script's check of it:
+`scripts/configure_pg_hba.sh --check` must pass before each reboot. Then delete this entry.
 
 ## Nothing checks a node's replication rule between boots
 

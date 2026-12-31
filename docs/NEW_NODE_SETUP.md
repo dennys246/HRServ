@@ -226,9 +226,9 @@ node's tailnet IP (from Step 2):
 ```bash
 cd /opt/hrserv
 
-# If the first command fails, the primary still keeps its rule as an edit of pg_hba.conf:
-# move it first, docs/OPERATIONS.md §"Moving a node whose replication rule is an edit of
-# `pg_hba.conf`".
+# If the first command fails, stop: its message says what is wrong, and the owner decides.
+# (A checkout from before the rule file existed: docs/OPERATIONS.md §"Moving a node whose
+# replication rule is an edit of `pg_hba.conf`".)
 ./scripts/configure_pg_hba.sh --check
 ./scripts/configure_pg_hba.sh --print
 
