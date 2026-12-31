@@ -264,7 +264,10 @@ the co-tenants' entries.
 **Never commit this change.** This repo is public, and the substituted file holds
 a real tailnet IP. Keep the committed `pg_hba.conf` as the placeholder template and
 record the value in your password manager or private notes. The file stays dirty in
-git on that node, so re-run `configure_pg_hba.sh` if a pull or checkout reverts it.
+git on that node, and a stash, reset or discard puts the placeholder back without a word:
+see `docs/OPERATIONS.md` §"Restart a service after a config change" before any git
+operation there. If that has already happened, re-run `configure_pg_hba.sh` with the same
+value before Postgres next restarts.
 
 ## Step 5 — On the current primary: ensure a replication slot exists
 
@@ -424,6 +427,9 @@ Postgres will crash-loop on startup — the committed
 cleanly, authorizes no real replication peer. The real peer IP replaces it
 only when THIS node serves replication (post-promotion; see
 Step 4, which differs on macOS).
+
+On a re-clone of a node that already serves a replica, `127.0.0.1` locks the replica out:
+use the value recorded for that node.
 
 On macOS, also add `--context colima` and `-f docker/docker-compose.macos.yml`
 to every command below (or just use the `dc` alias from Step 3, which

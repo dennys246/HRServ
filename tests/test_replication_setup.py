@@ -5,6 +5,7 @@ Uses a real primary and standby (tests/postgres_pair.py). `docker` and `curl` ar
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -181,6 +182,16 @@ def _configure(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[
 def _replication_rules(hba: Path) -> list[str]:
     lines = [ln.split() for ln in hba.read_text().splitlines() if not ln.startswith("#")]
     return [f"{ln[2]} {ln[3]} {ln[4]}" for ln in lines if ln[1:2] == ["replication"]]
+
+
+def test_the_pg_hba_template_is_unchanged_while_nodes_edit_it_in_place() -> None:
+    """Each node's replication rule is an uncommitted edit of this tracked file, so a commit
+    that changes it stops the next pull on every node. Fix docs/FOLLOWUPS.md "A git operation
+    on a node can lose its `pg_hba.conf` rule" first, then delete this test."""
+    hba = REPO_ROOT / "docker" / "postgres" / "pg_hba.conf"
+    assert hashlib.sha256(hba.read_bytes()).hexdigest() == (
+        "5908e386b7ebe4c4d1420574f4c0d64706f6fa6fec357cb5ff43d657dcd26a6d"
+    )
 
 
 def test_pg_hba_can_be_set_for_a_peer_or_for_dockers_range_and_back(tmp_path: Path) -> None:

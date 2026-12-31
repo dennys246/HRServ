@@ -82,7 +82,8 @@ REPLICATION_LINE_RE='^([[:space:]]*host[[:space:]]+replication[[:space:]]+replic
 
 if ! grep -qE "$REPLICATION_LINE_RE" "$HBA_FILE"; then
     echo "ERROR: no replication entry found in $HBA_FILE — was it edited by hand?" >&2
-    echo "       Restore from git: git checkout -- $HBA_FILE" >&2
+    echo "       Restore the template with: git checkout -- $HBA_FILE" >&2
+    echo "       then re-run this script with this node's value before Postgres restarts." >&2
     exit 5
 fi
 

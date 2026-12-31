@@ -124,6 +124,13 @@ role" before and after the pull: it must name the same file both times. If the p
 local change to `deploy/launchd/bin/hrserv-up.sh`, don't stash or discard it: that Mac's role is
 still an edit of the script, see §"Moving a node whose role is still an edit of the script" there.
 
+On any node, run `grep -E '^host +replication' docker/postgres/pg_hba.conf` before and after any
+git operation: it must print the same line both times, and never `REPLACE_WITH_PEER_TAILSCALE_IP`.
+That line is the node's replication rule, kept as an uncommitted edit, and without it Postgres
+will not start at its next restart. A stash, reset or discard removes it without a word. If a
+pull stops on that file, don't commit, stash or discard it: stop and ask the owner. The line can
+hold a real address: never paste it into a PR, issue or commit.
+
 A new Postgres version in the role file is a config change too: `dc up -d` then restarts the
 database, and uploads fail for some seconds. Read its release notes first, and update a replica
 before its primary. Run `dc pull postgres` straight after `git pull`: a reboot in between would
