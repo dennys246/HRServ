@@ -8,26 +8,6 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
-## The Mac's new boot script has not been through a reboot
-
-**Where:** `deploy/launchd/bin/hrserv-up.sh` and `~/.hrserv/node.env` on big-mac-mini.
-
-**Symptom:** The role moved out of the script into `~/.hrserv/node.env` on 2026-12-30, and
-`--print-role` printed the primary file there that day. launchd has not yet run the new script at boot, so
-the boot path itself is unproven.
-
-**Why deferred:** A reboot stops uploads for a few minutes and restarts Colima, which a
-co-tenant on that host also uses. The owner picks the time.
-
-**Resolve when:** the drill in `deploy/launchd/README.md` §"Verify with a deliberate reboot"
-has passed twice in a row. After each reboot, `logs/launchd-hrserv.log` must show a line
-dated after it with `role file: docker-compose.primary.yml`, `launchctl print
-system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` must report
-`"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
-boot under the old script. The node's replication rule moved to its own file on
-2026-12-30, so the drill also proves the boot script's check of it:
-`scripts/configure_pg_hba.sh --check` must pass before each reboot. Then delete this entry.
-
 ## Nothing checks a node's replication rule between boots
 
 **Where:** `docker/postgres/node/pg_hba.conf`; `scripts/configure_pg_hba.sh --check`.
@@ -336,37 +316,6 @@ for ~2 min) but won't tell us why.
 **Resolve when:** Setting up structured log shipping / alerting (Phase
 2c or later). Add a specific alert rule for the ERROR log line:
 `grep -E "create_pool failed after.*attempts"`.
-
-## Mac Mini (hrserv-2) launchd boot orchestration
-
-**Where:** The Mac Mini (`big-mac-mini`, arrived July 2026, Phase 2c+).
-
-**Status 2026-07-15 (evening):** Live in production — big-mac-mini runs the
-boot chain as the PRIMARY after the same-day cutover. Reboot drills passed
-in replica role and (post self-heal fix) in primary role; nine distinct
-bring-up failures were caught and fixed at the root (buildx, port
-co-tenancy, VM mounts, YAML-null tilde, pg_hba placeholder, initdb env +
-wiring, stale Lima state, LIMA_HOME). Wanted before closing: one more
-consecutive hands-free pass on the final (primary) configuration.
-
-Original draft scope: `deploy/launchd/` (README, two
-LaunchDaemon plists, boot scripts, installer) plus
-`docker/docker-compose.macos.yml` and `docs/NEW_NODE_SETUP.md` Step 9.5-mac.
-Design differs from the original sketch: Colima instead of Docker Desktop
-(no GUI login session needed), a poll-for-specific-tailnet-IP loop inside
-the colima daemon's wrapper script instead of a separate
-wait-for-tailscale plist (launchd has no unit ordering, so a second plist
-couldn't gate the first anyway), and a loopback Postgres bind because the
-tailnet IP doesn't exist inside Colima's VM.
-
-**Why deferred (original):** The current boot chain is Debian/Linux-specific —
-`hrserv.service` (systemd unit), `wait-for-tailscale.conf` (systemd
-drop-in), and `chmod -x /etc/wpa_supplicant/ifupdown.sh` (Debian
-ifupdown). macOS uses launchd and doesn't have any of those.
-
-**Resolve when:** the reboot drill in `deploy/launchd/README.md` §Verify
-passes twice consecutively on the Mac Mini. Until then the draft is
-UNVALIDATED on real hardware.
 
 ## cloudflared boot race audit
 

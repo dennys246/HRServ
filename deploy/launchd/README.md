@@ -2,8 +2,9 @@
 
 The macOS equivalent of the Linux boot orchestration
 (`deploy/hrserv.service` + `deploy/docker.service.d/wait-for-tailscale.conf`).
-Written for the Mac Mini (`big-mac-mini`) joining as hrserv-2; resolves
-`docs/FOLLOWUPS.md` "Mac Mini (hrserv-2) launchd boot orchestration".
+Written for the Mac Mini (`big-mac-mini`), which runs it as the production primary.
+The reboot drill below last passed there twice in a row on 2026-12-30, with a replica
+attached.
 
 Design goal, same as Linux: **a cold boot with nobody logged in ends with the
 stack healthy**, or fails *visibly and boundedly* — never an infinite silent
@@ -117,31 +118,67 @@ double-start races.
 
 ## Verify with a deliberate reboot
 
-```bash
-docker context show   # note it — boot must NOT change it
-sudo reboot
-# wait ~2-3 min, ssh back in (over Tailscale — that working at all is
-# already half the test), then:
+Uploads are refused for about two minutes, the node's monitor trips, and a co-tenant's
+stacks restart with Colima. On a primary with a replica, the replica reconnects by itself:
+never promote it during a drill.
 
+Before:
+
+```bash
+cd /opt/hrserv
+scripts/configure_pg_hba.sh --check   # must print nothing: do not reboot on an error
+grep -q -- --print-role deploy/launchd/bin/hrserv-up.sh && deploy/launchd/bin/hrserv-up.sh --print-role
+# must print this node's role file (never run that script without the grep in front)
+docker context show   # note it — boot must NOT change it
+date                  # note it — the boot's log line must be later
+sudo reboot
+```
+
+Wait until you can ssh back in (over Tailscale — that working at all is already half the
+test), **and then a full minute more**: checks run sooner catch the boot half way, with the
+job still `running`, only Postgres listed and Cloudflare answering `error code: 1033`.
+
+```bash
+cd /opt/hrserv
 launchctl print system/com.hrfunc.colima | grep -E 'state|last exit code'
 # want: state = running
 
 launchctl print system/com.hrfunc.hrserv | grep -E 'state|last exit code'
-# want: last exit code = 0 (oneshot, already exited)
+# want: state = not running, last exit code = 0 (oneshot, already exited).
+# On its own this proves nothing: it is also 0 from the boot before.
 
-tail -40 /opt/hrserv/logs/launchd-colima.log /opt/hrserv/logs/launchd-hrserv.log
+grep 'role file' logs/launchd-hrserv.log | tail -2
+# want: a line dated after the `date` above, naming this node's role file. The script
+# checks the replication rule before it logs this, so it also shows that check passed.
+
+tail -40 logs/launchd-colima.log logs/launchd-hrserv.log
 # want in colima log:  "tailnet IP 100.x.y.z assigned; starting colima"
-# want in hrserv log:  "compose up -d" then a healthy `compose ps` table
+# want in hrserv log:  "compose up -d", then "stack is up:" and a `compose ps` table of
+# all three containers, dated after the `date` above
 
 dc ps
-# want: postgres healthy, hrserv + cloudflared up
+# want: postgres and hrserv healthy, cloudflared up
+
+curl -sS https://api.hrfunc.org/healthz
+# on the primary. want: "status":"ok" and this node's "node_role"
 
 docker context show
 # want: the same context as before the reboot (co-tenancy rule, item 4 above)
 ```
 
+On a primary with a replica, also check the replica came back and can still reach it:
+
+```bash
+dc exec -T postgres psql -U postgres -d hrserv -c "SELECT application_name, state, sent_lsn, replay_lsn FROM pg_stat_replication"
+# want: one row, state = streaming (give it a minute or two)
+
+tailscale serve status
+# want: the entry for port 5432 is still there
+```
+
 Run the drill at least twice in a row — the 2026-05-16 class of bug
-(races) doesn't always fire on the first boot.
+(races) doesn't always fire on the first boot. Run it again after any change to the boot
+scripts, the plists or the role files' mounts.
 
 ## This node's role
 
