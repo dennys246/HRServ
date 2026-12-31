@@ -68,7 +68,7 @@ The 2026-05-16 outage cost hours because we chased the wrong layers. Diagnose **
 sudo fail2ban-client status sshd
 ```
 
-Look at "Banned IP list". If your Mac's LAN IP or Tailscale IP (100.103.9.109 etc.) is listed,
+Look at "Banned IP list". If your Mac's LAN IP or Tailscale IP (`tailscale ip -4`) is listed,
 unban:
 
 ```bash

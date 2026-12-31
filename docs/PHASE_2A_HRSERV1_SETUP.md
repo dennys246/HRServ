@@ -524,7 +524,7 @@ Append-only log of what surprised the operator during a real Phase 2a run.
   pg_dump archived at `/var/backups/legacy-hrfuncdb/` before stopping. Step 0
   pre-flight caught this cleanly.
 - **Tailscale 1.96.4** installed fine via the official `install.sh`. Tailnet
-  IP for `jib-jab` is `100.91.182.4`. Disable key expiry in the admin panel
+  IP for `jib-jab` is in `tailscale status`. Disable key expiry in the admin panel
   after install (180-day default expiry would silently kick the box off the
   tailnet).
 - **Cloudflare Tunnel install path:** the dashboard offers connector-type

@@ -19,9 +19,10 @@ performed while jib-jab was down, with the empty-dataset trade-off accepted
 deliberately. **jib-jab** (Linux, at another site) has been its streaming
 **replica** since 2026-12-30: it holds a live copy, answers `/healthz` and refuses
 uploads until someone promotes it by hand ([docs/FAILOVER.md](docs/FAILOVER.md)).
-External monitoring (UptimeRobot → Pushover) watches `/healthz` in production and on
-big-mac-mini, and a heartbeat reports when the replica stops streaming. Encrypted backups run nightly to two other machines, one of them
-off-site, since 2026-12-30 ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
+UptimeRobot watches `/healthz` in production and on each machine, and a heartbeat
+reports when the replica stops streaming ([docs/MONITORING.md](docs/MONITORING.md)).
+Encrypted backups run nightly to two other machines, one of them off-site, since
+2026-12-30 ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
 
 ## Quick reference
 

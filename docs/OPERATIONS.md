@@ -658,6 +658,6 @@ The hrfunc-web service runs on Render:
 | Production backups | `~/.hrserv/backups/nightly` on the primary, `~/hrserv-backups/nightly` on each peer |
 | Cloudflare tunnel UUID | `4af4fd9c-0510-447d-b1a1-ec9704969988` (hrserv-1) |
 | Cloudflare team URL | `maxim-mini.cloudflareaccess.com` |
-| Tailscale IP for hrserv-1 | `100.91.182.4` |
+| Tailscale IP of a node | `tailscale status`; never written here, this repo is public |
 | Render service | hrfunc-web |
 | Password manager labels | `HRSERV_*` prefix (TUNNEL_TOKEN, ACCESS_*, API_KEY, POSTGRES_PASSWORD, DB_PASSWORD, REPLICATOR_PASSWORD) |
