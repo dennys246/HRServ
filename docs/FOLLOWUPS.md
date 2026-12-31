@@ -8,6 +8,29 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
+## The Mac's boot chain is unproven with nobody logged in, and after a power cut
+
+**Where:** `deploy/launchd/` on big-mac-mini; `deploy/launchd/README.md` (design goal, "no
+auto-login needed", `pmset autorestart 1`).
+
+**Symptom:** Both drills on 2026-12-30 were `sudo reboot`, and after the second one the
+login banner gave a console login in the same second the boot script logged its first
+line. So two
+things the README promises are untested on the current scripts: that the chain needs no
+login session, and that the node returns by itself after losing power (auto-restart, then
+an unclean Colima shutdown to recover from).
+
+**Why deferred:** The first needs another outage of about two minutes, and the owner's
+decision on whether the console login is intended. The second means cutting power to the
+production primary, which risks more than it proves.
+
+**Resolve when:** in two parts. (1) Login: the drill has passed once with nobody logged in
+(`who | grep console` prints nothing before the checks); or, if the console login is to
+stay, the README says so and drops "no auto-login needed". (2) Power: keep this entry, cut
+down to this part, until the Mac has come back by itself from a real power loss, or from a
+deliberate one while it is a replica. `pmset -g | grep autorestart` showing 1 is a
+precondition, not the proof.
+
 ## Nothing checks a node's replication rule between boots
 
 **Where:** `docker/postgres/node/pg_hba.conf`; `scripts/configure_pg_hba.sh --check`.
