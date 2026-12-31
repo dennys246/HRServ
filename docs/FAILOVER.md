@@ -1,14 +1,21 @@
 # HRServ failover runbook
 
-> **STATUS (2026-12-30): the promotion script works, but there is no replica to promote yet.**
-> The script and restart behavior are tested against a real primary and standby
-> (`tests/test_promote_replica.py`). The full runbook has never been used in production.
+> **STATUS (2026-12-30): there is a replica to promote; the README's "Current status" says
+> which machine.** The script and restart behavior are tested against a real primary and
+> standby (`tests/test_promote_replica.py`), but no production node has ever been promoted.
+> `docs/FOLLOWUPS.md` lists what is still unproven on the replica.
 >
-> **Never point `api.hrfunc.org` at `jib-jab` as it is.** It still runs an old, separate
-> database and reports `"node_role":"primary"`, so it looks healthy, but it holds none of the
-> submissions since the July move.
+> **Never point `api.hrfunc.org` at a replica that has not been promoted.** Its `/healthz` is
+> green, but it refuses every upload.
 >
-> **If the primary dies before a replica exists:** stand up a fresh primary with "Path B" in
+> **`jib-jab` also still holds the volume of an old, separate primary.** Starting
+> `docker-compose.primary.yml` there brings up that old database, not the replica's copy. It has
+> none of the submissions since the July move, and may still look healthy.
+>
+> **If the replica had stopped streaming before the primary died,** it can still be promoted.
+> See "If the replica's copy is old" below before you restore any backup.
+>
+> **If the replica is lost too:** on another machine, stand up a fresh primary with "Path B" in
 > `docs/NEW_NODE_SETUP.md`, steps 1 to 3, and restore the newest nightly backup:
 > `docs/BACKUP_RESTORE.md` §"Restore for real". Don't mint a key; the backup brings back
 > the one Render already has. The new primary has no backups until you set them up (last step
@@ -60,6 +67,24 @@ Try these first, in order:
 Failover is only the answer if the current primary is truly gone or so degraded that
 restarting it isn't an option. Replication is asynchronous, so an upload that arrived in the
 last moments before a crash may exist only on the old primary. Keep its disk.
+
+## If the replica's copy is old
+
+A replica that stopped streaming keeps everything it had received. What matters is whether it
+stopped before or after the newest good backup. Take the time from its heartbeat's history, or
+from the first error of the current run in `~/.hrserv/replica-check.log` on the replica. The
+script's "Last change received" can't tell you: it is also old when nobody has uploaded.
+
+- **It stopped after that backup:** the replica is the fresher copy. Promote it, Steps 1 to 6.
+- **It stopped before that backup:** the backup is fresher. Dump the replica's database and keep
+  the dump, then do Steps 1 and 2. **Before Step 3,** restore the backup into the promoted node
+  (`docs/BACKUP_RESTORE.md` §"Restore for real", from step 2, with `dc stop hrserv` first). This
+  order has not been rehearsed.
+- **You can't tell:** treat the backup as fresher, but compare first. The script's "Newest
+  submission" against the newest one in the decrypted backup shows which has more.
+
+Never delete `hrserv_pg_data_replica` along the way, and don't use "Path B" on the replica's own
+machine: it starts the other role file, with another volume.
 
 ## macOS/Colima notes: read BEFORE promoting a Mac replica
 

@@ -583,7 +583,7 @@ rotates the keys about every six weeks; a new one is picked up by itself.
 
 ### Symptom: replication lag growing
 
-(Applies once a replica is streaming.) Check `pg_stat_replication` on the primary
+Check `pg_stat_replication` on the primary
 — if `state` is not `streaming`, the replica disconnected. If `state` is
 `streaming` but LSN columns are diverging, the replica is slower than the
 primary's write rate. Usually means CPU or I/O on the replica is
@@ -596,7 +596,7 @@ For these, follow the dedicated runbook:
 - HRServ stack is wedged and a restart doesn't fix it → start with
   `dc down && dc up -d` (preserves named volumes).
 - The primary is unreachable / dead → `docs/FAILOVER.md`. Read its status
-  banner: while there is no replica, recovery means standing up a fresh primary.
+  banner first; it also covers having no replica to promote.
 - Need to restore from backup → `docs/BACKUP_RESTORE.md`.
 
 ## Render-side ops
