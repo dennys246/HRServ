@@ -27,8 +27,8 @@ divergence, each learned the hard way on big-mac-mini (2026-07-15):
 | Port pre-flight | `ss -tlnp` | `lsof -iTCP -sTCP:LISTEN` + `docker ps` (co-tenant containers can squat ports) |
 
 Universal rules, any OS: repo lives at `/opt/hrserv`, owned by the operator
-(never `sudo git`); `.env` values unquoted; substitute the pg_hba
-placeholder before first boot (Step 9); the deliberate-reboot drill (twice,
+(never `sudo git`); `.env` values unquoted; write the node's replication
+rule before first boot (Step 9); the deliberate-reboot drill (twice,
 hands-free) is the real acceptance test.
 
 ## Path B — standing up a fresh PRIMARY
@@ -188,7 +188,7 @@ tailscale ip -4
 ```
 
 Record the new node's tailnet IP (e.g., `100.64.x.x`). You'll plug it into
-two places: the primary's `pg_hba.conf` (replication peer) and this node's
+two places: the primary's replication rule (Step 4) and this node's
 `.env` (`PRIMARY_TAILSCALE_IP` and `TAILSCALE_IP`).
 
 **Disable key expiry NOW** in https://login.tailscale.com/admin/machines —
@@ -226,24 +226,22 @@ node's tailnet IP (from Step 2):
 ```bash
 cd /opt/hrserv
 
-# Heads-up: pg_hba.conf in the primary's working tree probably has an UNCOMMITTED
-# local edit (127.0.0.1 substituted before any real peer existed). Check first:
-git diff docker/postgres/pg_hba.conf
-
-# If the diff only shows the 127.0.0.1 substitution (expected), the script
-# below will rewrite that line again. The committed file at HEAD still has
-# REPLACE_WITH_PEER_TAILSCALE_IP, and the substitution-script's regex
-# handles both placeholder and previously-substituted IPs.
+# If the first command fails, the primary still keeps its rule as an edit of pg_hba.conf:
+# move it first, docs/OPERATIONS.md §"Moving a node whose replication rule is an edit of
+# `pg_hba.conf`".
+./scripts/configure_pg_hba.sh --check
+./scripts/configure_pg_hba.sh --print
 
 ./scripts/configure_pg_hba.sh 100.64.X.Y   # ← new node's tailnet IP
-grep replication docker/postgres/pg_hba.conf
 # Expected: host    replication     replicator     100.64.X.Y/32  scram-sha-256
 
-# Restart Postgres on the primary to pick up the new pg_hba
+# Tell Postgres on the primary to read it. No restart is needed
 # (check `type dc` first: it must name the file that node runs from, which is
 # docker-compose.replica.yml on a promoted replica):
-dc restart postgres
+dc exec -T postgres psql -U postgres -d hrserv -c 'SELECT pg_reload_conf()'
 ```
+
+Then check Postgres took it: `docs/OPERATIONS.md` §"Check a node's replication rule".
 
 **On a macOS primary,** use these instead. The peer's connection arrives from Docker's gateway,
 so a rule for its tailnet IP never matches; `--docker-range` allows Docker's addresses. Any
@@ -253,7 +251,7 @@ A tailnet access rule that lets only the replica reach port 5432 narrows this fu
 
 ```bash
 ./scripts/configure_pg_hba.sh --docker-range
-dc restart postgres
+dc exec -T postgres psql -U postgres -d hrserv -c 'SELECT pg_reload_conf()'
 tailscale serve --bg --tcp 5432 tcp://127.0.0.1:15432   # peers dial tailnet port 5432
 tailscale serve status                                  # any other entries belong to co-tenants
 ```
@@ -261,13 +259,10 @@ tailscale serve status                                  # any other entries belo
 To undo it: `tailscale serve --tcp=5432 off`, never `tailscale serve reset`, which also removes
 the co-tenants' entries.
 
-**Never commit this change.** This repo is public, and the substituted file holds
-a real tailnet IP. Keep the committed `pg_hba.conf` as the placeholder template and
-record the value in your password manager or private notes. The file stays dirty in
-git on that node, and a stash, reset or discard puts the placeholder back without a word:
-see `docs/OPERATIONS.md` §"Restart a service after a config change" before any git
-operation there. If that has already happened, re-run `configure_pg_hba.sh` with the same
-value before Postgres next restarts.
+The rule lives in `docker/postgres/node/pg_hba.conf`, which git ignores: this repo is
+public, and the file can hold a real tailnet IP. No pull, checkout or reset touches it;
+`git clean -x` and `git stash -a` delete it, so never run those on a node. Record the value
+in your password manager or private notes.
 
 ## Step 5 — On the current primary: ensure a replication slot exists
 
@@ -359,7 +354,7 @@ REPLICATOR_PASSWORD=<same as the primary's REPLICATOR_PASSWORD>
 
 TAILSCALE_IP=<this node's tailnet IP from Step 2>
 PRIMARY_TAILSCALE_IP=<the current primary's tailnet IP>
-REPLICA_TAILSCALE_IP=<this node's own IP — unused on replica but kept for symmetry>
+REPLICA_TAILSCALE_IP=<this node's own IP — nothing reads it; kept for symmetry>
 
 TUNNEL_TOKEN=<new tunnel token from Step 8 below>
 
@@ -413,23 +408,24 @@ ready when needed.
 
 ## Step 9 — Bring up the stack
 
-**First, on any fresh clone:** substitute the pg_hba placeholder or
-Postgres will crash-loop on startup — the committed
-`docker/postgres/pg_hba.conf` ships a literal
-`REPLACE_WITH_PEER_TAILSCALE_IP` that Postgres 16 refuses to parse
-(discovered live on big-mac-mini, 2026-07-15):
+**First, on any fresh clone:** write this node's replication rule, or Postgres will refuse
+to start: the tracked `docker/postgres/pg_hba.conf` includes
+`docker/postgres/node/pg_hba.conf`, which only exists once this has run:
 
 ```bash
 ./scripts/configure_pg_hba.sh 127.0.0.1
 ```
 
-`127.0.0.1` is the parking value per the file's own header — parses
-cleanly, authorizes no real replication peer. The real peer IP replaces it
-only when THIS node serves replication (post-promotion; see
-Step 4, which differs on macOS).
+`127.0.0.1` is the parking value: it parses cleanly and authorizes no real
+replication peer. The real peer replaces it only when THIS node serves
+replication (post-promotion; see Step 4, which differs on macOS).
 
 On a re-clone of a node that already serves a replica, `127.0.0.1` locks the replica out:
 use the value recorded for that node.
+
+If Docker got there first (a `dc up` before this step), it created
+`docker/postgres/node/` as an empty folder owned by root, and the script cannot write into
+it: remove that folder with `sudo rmdir docker/postgres/node` and run the script again.
 
 On macOS, also add `--context colima` and `-f docker/docker-compose.macos.yml`
 to every command below (or just use the `dc` alias from Step 3, which
@@ -685,7 +681,7 @@ has passed, backups don't count.
 
 | Symptom | Likely cause |
 |---|---|
-| `pg_basebackup: error: connection to server ... failed` | pg_hba on primary not updated (Step 4), or REPLICATOR_PASSWORD wrong, or tailnet route broken |
+| `pg_basebackup: error: connection to server ... failed` | the primary's replication rule not updated or not reloaded (Step 4), or REPLICATOR_PASSWORD wrong, or tailnet route broken |
 | `postgres` container on new node crashloops with `could not find primary` | `primary_conninfo` in `postgresql.auto.conf` (written by `pg_basebackup -R`) has wrong host/password |
 | Replica's `pg_is_in_recovery()` returns `f` | `standby.signal` missing from data dir |
 | Replica lag grows unboundedly | Slot wasn't created on primary, or the `replicator` role can't authenticate so streaming silently dies |

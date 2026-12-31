@@ -44,7 +44,7 @@ FORBIDDEN = {
 }
 
 # Real files that are never committed, so CI can't see them.
-UNCOMMITTED_PATHS = {"docker/.env"}
+UNCOMMITTED_PATHS = {"docker/.env", "docker/postgres/node/", "docker/postgres/node/pg_hba.conf"}
 
 # Losing one of these could cost production data or break a co-tenant.
 SAFETY_RULES = [
@@ -52,7 +52,8 @@ SAFETY_RULES = [
     "Ask the owner before anything that touches production",
     "Never run `down -v` on a production stack",
     "Check the production Mac's role before restarting its stack, and before and after any git operation",
-    "Never commit, stash, reset or discard `docker/postgres/pg_hba.conf` on a node",
+    "Never run `git clean -x`, `git clean -X` or `git stash -a` on a node",
+    "never commit, stash, reset or discard it. Stop and tell the owner",
     "Don't run `scripts/promote_replica.sh --confirm`",
     "Never switch a node to the other role's compose file",
     "This repository is public",

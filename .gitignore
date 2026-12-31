@@ -150,6 +150,8 @@ activemq-data/
 # Environments
 .env
 docker/.env.*
+# Each node's own replication rule (scripts/configure_pg_hba.sh). It can hold a real address.
+docker/postgres/node/
 .envrc
 .venv
 env/

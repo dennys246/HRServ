@@ -147,8 +147,11 @@ skip ahead by up to 32. That is normal after a promotion.
 - **It must boot from the replica file.**
   - Linux: run `systemctl show hrserv -p Environment -p ExecStart`. `Environment` must be
     `COMPOSE_ROLE_FILE=docker-compose.replica.yml`, and `ExecStart` must contain
-    `${COMPOSE_ROLE_FILE}`. Otherwise reinstall the unit: `docs/NEW_NODE_SETUP.md` Step 9.5.iii.
+    `${COMPOSE_ROLE_FILE}`. `systemctl show hrserv -p ExecStartPre` must name
+    `configure_pg_hba.sh --check`. Otherwise reinstall the unit: `docs/NEW_NODE_SETUP.md`
+    Step 9.5.iii.
   - macOS: `cat ~/.hrserv/node.env` must name `docker-compose.replica.yml`.
+- **Its replication rule must be sound:** `scripts/configure_pg_hba.sh --check`.
 - **It must boot as the primary:** `grep '^NODE_ROLE=' docker/.env` must print
   `NODE_ROLE=primary`.
 
@@ -174,8 +177,9 @@ that never reached the new primary, and take a dump of it. Then:
    survive a promotion, even if the names were used before: `docs/NEW_NODE_SETUP.md` Steps 4
    and 5. If the new primary is a Mac, note 3 above comes first.
 2. **On the old primary,** with its stack still down, set it up as a replica:
-   - If it is a Mac that served a replica, stop offering its database:
-     `tailscale serve --tcp=5432 off` and `./scripts/configure_pg_hba.sh 127.0.0.1`.
+   - Nobody replicates from it any more: `./scripts/configure_pg_hba.sh 127.0.0.1` (the
+     stack is down, so there is nothing to reload). If it is a Mac that served a replica,
+     also stop offering its database: `tailscale serve --tcp=5432 off`.
    - `docker/.env`: delete any `NODE_ROLE` line, and set `PRIMARY_TAILSCALE_IP` to the new
      primary. **A leftover `NODE_ROLE=primary` makes a replica claim to be the primary.**
    - Its boot chain and `dc` alias: `docker-compose.replica.yml`. On Linux that is the drop-in

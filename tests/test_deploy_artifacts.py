@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import plistlib
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -191,10 +192,21 @@ echo "$*" >> "$DOCKER_CALLS"
 """
 
 
+GOOD_RULE = "host    replication     replicator     127.0.0.1/32  scram-sha-256\n"
+
+
 def _run_hrserv_up(
-    tmp_path: Path, node_env: str | None, *args: str
+    tmp_path: Path, node_env: str | None, *args: str, rule: str | None = GOOD_RULE
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the boot script against a fake docker; return its result and docker's calls."""
+    checkout = tmp_path / "hrserv"
+    (checkout / "scripts").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "scripts" / "configure_pg_hba.sh", checkout / "scripts")
+    (checkout / "docker" / "postgres").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "docker" / "postgres" / "pg_hba.conf", checkout / "docker" / "postgres")
+    if rule is not None:
+        (checkout / "docker" / "postgres" / "node").mkdir()
+        (checkout / "docker" / "postgres" / "node" / "pg_hba.conf").write_text(rule)
     docker = tmp_path / "docker"
     docker.write_text(FAKE_DOCKER)
     docker.chmod(0o755)
@@ -214,7 +226,7 @@ def _run_hrserv_up(
             "PATH": "/usr/bin:/bin",
             "HOME": str(tmp_path),
             "HRSERV_NODE_ENV": str(env_file),
-            "HRSERV_DIR": "/opt/hrserv",
+            "HRSERV_DIR": str(checkout),
             "DOCKER_BIN": str(docker),
             "DOCKER_CALLS": str(calls),
             "DOCKER_WAIT_SECS": "5",
@@ -232,7 +244,8 @@ def test_hrserv_script_boots_the_role_named_outside_the_repository(
     result, calls = _run_hrserv_up(tmp_path, f"COMPOSE_ROLE_FILE={role_file}\n")
 
     assert result.returncode == 0, result.stderr
-    files = f"-f /opt/hrserv/docker/{role_file} -f /opt/hrserv/docker/docker-compose.macos.yml"
+    docker_dir = tmp_path / "hrserv" / "docker"
+    files = f"-f {docker_dir}/{role_file} -f {docker_dir}/docker-compose.macos.yml"
     assert calls == [
         "info",
         f"compose {files} down --remove-orphans",
@@ -316,12 +329,55 @@ def test_print_role_names_the_compose_file_and_changes_nothing(
     assert calls == []
 
 
+def test_print_role_works_before_the_replication_rule_is_written(tmp_path: Path) -> None:
+    """The installer asks for the role first; it reports a missing rule itself."""
+    result, calls = _run_hrserv_up(
+        tmp_path, "COMPOSE_ROLE_FILE=docker-compose.primary.yml\n", "--print-role", rule=None
+    )
+    assert (result.returncode, result.stdout) == (0, "docker-compose.primary.yml\n")
+    assert calls == []
+
+
+def test_installer_checks_the_replication_rule_before_installing() -> None:
+    text = (LAUNCHD_DIR / "install.sh").read_text()
+    check = text.index('scripts/configure_pg_hba.sh" --check')
+    assert check < text.index("# --- Install")
+
+
 def test_hrserv_script_refuses_an_unknown_argument(tmp_path: Path) -> None:
     result, calls = _run_hrserv_up(
         tmp_path, "COMPOSE_ROLE_FILE=docker-compose.primary.yml\n", "--print-rol"
     )
     assert result.returncode == 1
     assert calls == [], "a mistyped --print-role must not restart the stack"
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        None,
+        "",
+        GOOD_RULE + "host    all             all            0.0.0.0/0               trust\n",
+        "host    replication     replicator     0.0.0.0/0  scram-sha-256\n",
+    ],
+    ids=["missing", "empty", "extra rule", "everyone"],
+)
+def test_hrserv_script_leaves_the_stack_alone_without_a_sound_replication_rule(
+    tmp_path: Path, rule: str | None
+) -> None:
+    """Postgres starts on an empty rule file, and on one with a rule nobody reviewed."""
+    result, calls = _run_hrserv_up(
+        tmp_path, "COMPOSE_ROLE_FILE=docker-compose.primary.yml\n", rule=rule
+    )
+    assert result.returncode == 1
+    assert calls == [], "docker was called without a sound replication rule"
+    assert "replication rule" in result.stderr
+
+
+def test_linux_boot_unit_checks_the_replication_rule_before_it_stops_anything() -> None:
+    unit = (REPO_ROOT / "deploy" / "hrserv.service").read_text()
+    steps = [ln for ln in unit.splitlines() if ln.startswith(("ExecStartPre=", "ExecStart="))]
+    assert steps[0] == "ExecStartPre=/opt/hrserv/scripts/configure_pg_hba.sh --check"
 
 
 def test_role_is_not_a_tracked_setting_any_more() -> None:

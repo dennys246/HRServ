@@ -75,6 +75,12 @@ if ! ROLE_FILE="$(sudo -u "$OPERATOR" -H "$LAUNCHD_DIR/bin/hrserv-up.sh" --print
     fail=1
     ROLE_FILE=""
 fi
+# Without this node's replication rule Postgres refuses to start.
+if ! sudo -u "$OPERATOR" -H "$HRSERV_DIR/scripts/configure_pg_hba.sh" --check; then
+    echo "ERROR: this node's replication rule is not set (see the message above). On a node" >&2
+    echo "nobody replicates from:  cd $HRSERV_DIR && scripts/configure_pg_hba.sh 127.0.0.1" >&2
+    fail=1
+fi
 if [[ ! -f "$HRSERV_DIR/docker/.env" ]]; then
     echo "ERROR: $HRSERV_DIR/docker/.env missing — do NEW_NODE_SETUP Step 7 first." >&2
     fail=1

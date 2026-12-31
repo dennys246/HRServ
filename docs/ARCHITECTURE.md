@@ -110,8 +110,9 @@ but seq-scans.
   Linux, Postgres binds the node's tailnet IP. On macOS that address doesn't
   exist inside Colima's VM, so Postgres binds loopback and needs
   `tailscale serve` to accept a peer (`deploy/launchd/README.md`).
-- **`pg_hba.conf`** ships with a placeholder that must be substituted on each node
-  with `scripts/configure_pg_hba.sh`. The result is never committed.
+- **`pg_hba.conf`** is the same on every node. Who may replicate from a node is one line in
+  `docker/postgres/node/pg_hba.conf`, which that file includes, `scripts/configure_pg_hba.sh`
+  writes and git ignores. Without it Postgres refuses to start.
 
 ## What's running where
 

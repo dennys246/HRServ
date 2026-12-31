@@ -104,7 +104,7 @@ is unrecoverable, so a revoked key is effectively dead.
 ```bash
 dc up -d hrserv           # after a docker/.env change or an image rebuild
 dc up -d cloudflared      # after a tunnel token change
-dc restart postgres       # after a pg_hba.conf change (re-read on restart)
+dc restart postgres       # after a pull that changed docker/postgres/pg_hba.conf
 ```
 
 `dc restart` restarts the existing container with its old environment and image,
@@ -124,12 +124,10 @@ role" before and after the pull: it must name the same file both times. If the p
 local change to `deploy/launchd/bin/hrserv-up.sh`, don't stash or discard it: that Mac's role is
 still an edit of the script, see §"Moving a node whose role is still an edit of the script" there.
 
-On any node, run `grep -E '^host +replication' docker/postgres/pg_hba.conf` before and after any
-git operation: it must print the same line both times, and never `REPLACE_WITH_PEER_TAILSCALE_IP`.
-That line is the node's replication rule, kept as an uncommitted edit, and without it Postgres
-will not start at its next restart. A stash, reset or discard removes it without a word. If a
-pull stops on that file, don't commit, stash or discard it: stop and ask the owner. The line can
-hold a real address: never paste it into a PR, issue or commit.
+Never run `git clean -x`, `git clean -X` or `git stash -a` on a node: they delete `docker/.env` and the node's
+replication rule (below), which git ignores. If the pull stops on a local change to
+`docker/postgres/pg_hba.conf`, don't commit, stash or discard it: that node's rule is still an
+edit of the file, see §"Moving a node whose replication rule is an edit of `pg_hba.conf`".
 
 A new Postgres version in the role file is a config change too: `dc up -d` then restarts the
 database, and uploads fail for some seconds. Read its release notes first, and update a replica
@@ -140,6 +138,135 @@ If the new code needs a value in `docker/.env` that the node doesn't have yet, a
 `dc up -d`: the old container is replaced either way, and `hrserv` won't start without it. The
 first such release is the Access token check, which needs `CF_ACCESS_TEAM_DOMAIN` and
 `CF_ACCESS_AUD` (§"Cloudflare Access token check").
+
+### Check a node's replication rule
+
+Who may replicate from a node is one line in `docker/postgres/node/pg_hba.conf`, which git
+ignores, `scripts/configure_pg_hba.sh` writes and the tracked `pg_hba.conf` includes. It is
+`127.0.0.1` on a replica and on a primary with no replica, the peer's tailnet IP on a Linux
+primary, and Docker's range on a macOS primary. One node can let in one peer. Without the
+file Postgres refuses to start.
+
+What the node holds, and whether it is sound and in use:
+
+```bash
+cd /opt/hrserv
+scripts/configure_pg_hba.sh --print
+scripts/configure_pg_hba.sh --check
+```
+
+To change the rule, run the script with the new value. Then make Postgres read it, and look
+at what it read, in one go:
+
+```bash
+dc exec -T postgres psql -U postgres -d hrserv -c "SELECT pg_reload_conf()" -c "SELECT pg_sleep(1)" -c "SELECT file_name, address, netmask, error, pg_conf_load_time() AS loaded FROM pg_hba_file_rules WHERE file_name LIKE '%/node/%' OR error IS NOT NULL"
+dc logs --since 2m postgres | grep 'was not reloaded'
+```
+
+The query must print exactly one row: the address from `--print` (as an address and a
+netmask: `/32` is `255.255.255.255`, `/12` is `255.240.0.0`), from
+`/etc/postgresql/node/pg_hba.conf`, with nothing under `error`, and a `loaded` time of just
+now. The `grep` must print nothing. No restart is needed.
+
+Always reload first. `pg_hba_file_rules` shows the files as they are on disk, not the rules
+Postgres is using: without the reload it shows a rule that is not in force yet. A row with
+an error, or a line from the `grep`, means Postgres refused the files and kept its old
+rules, and that it will not start at its next restart until they are fixed.
+
+The boot scripts run `--check` and report a file that is missing, empty or hand-edited
+(`logs/launchd-hrserv.log` on macOS, `systemctl status hrserv` on Linux). They do not stop
+Postgres loading it: Docker's restart policy has already started the containers. On macOS
+launchd retries every 30 seconds, so repairing the file restarts the stack once. Nothing
+checks the file between boots (`docs/FOLLOWUPS.md`). Run `--check` before
+`systemctl restart hrserv`: a restart stops the stack first, and with a bad file it stays
+down.
+
+The line can hold a real address: never paste it into a PR, issue or commit.
+
+### Moving a node whose replication rule is an edit of `pg_hba.conf`
+
+A node set up before the rule file existed has its rule as an uncommitted edit of the tracked
+`docker/postgres/pg_hba.conf`. A pull stops on it. Move the node in this order: every state
+below survives a restart or a reboot. On a node with a running stack it restarts Postgres
+twice, a few seconds each, and a primary refuses uploads meanwhile. Ask the owner before
+starting on a production node.
+
+1. Record what the node has now. On macOS also run the role check (`deploy/launchd/README.md`
+   §"This node's role") here and again at the end:
+   ```bash
+   cd /opt/hrserv
+   grep -E '^host +replication' docker/postgres/pg_hba.conf
+   type dc
+   git status --short
+   git diff docker/postgres/pg_hba.conf
+   dc ps
+   ```
+   The diff must be that one line and nothing else. Note its address. Don't stash or discard
+   anything. **If `dc ps` shows no running Postgres** (a node being rebuilt, or one not
+   seeded yet), skip steps 5 and 7 entirely: starting the stack there would create an empty
+   database in the node's data volume.
+2. Fetch, and check `main` has the new mechanism. This touches no file in the checkout:
+   ```bash
+   git fetch origin main
+   git show origin/main:docker/postgres/pg_hba.conf | grep -c '^include node/pg_hba.conf'
+   git diff HEAD origin/main --stat -- docker/
+   ```
+   The grep must print 1. The last command shows what else the restarts below bring in.
+3. Take the new script, and the ignore rule that keeps its file out of git. Nothing that
+   runs changes:
+   ```bash
+   git checkout origin/main -- scripts/configure_pg_hba.sh .gitignore
+   ```
+4. Write the same rule to the node's own file: the address from step 1 without its `/32`,
+   or `--docker-range` if it was `172.16.0.0/12`. Nothing reads the file yet:
+   ```bash
+   scripts/configure_pg_hba.sh <value from step 1>
+   diff <(grep -E '^host +replication' docker/postgres/pg_hba.conf) docker/postgres/node/pg_hba.conf
+   git status --short
+   ```
+   The `diff` must print nothing: a different rule here locks a replica out, or lets in a
+   peer nobody chose. `git status` must not list `docker/postgres/node/`. If the script says
+   it cannot write in that folder, Docker created it first: `sudo rmdir docker/postgres/node`
+   and run it again.
+5. Take the compose files and recreate Postgres with the new mount (first restart). It
+   still reads the edited file:
+   ```bash
+   git checkout origin/main -- docker/docker-compose.primary.yml docker/docker-compose.replica.yml
+   dc up -d
+   dc ps
+   dc exec -T -u postgres postgres cat /etc/postgresql/node/pg_hba.conf
+   ```
+   The `cat` must print the rule: it proves Postgres can read the file before anything
+   depends on it. On the primary, `curl -sS https://api.hrfunc.org/healthz` must answer `ok`
+   within a minute. If the `cat` fails, stop here: the node is running on its old rule. If
+   `dc up -d` itself fails, go back with
+   `git checkout HEAD -- docker/docker-compose.primary.yml docker/docker-compose.replica.yml`
+   and `dc up -d` again.
+6. Replace the edited file with the tracked one, which includes the node's file, and bring
+   the rest of the checkout up to date:
+   ```bash
+   git checkout origin/main -- docker/postgres/pg_hba.conf
+   git merge --ff-only origin/main
+   git status --short
+   ```
+   `git status` must print nothing. If the merge is refused the node is still safe: sort out
+   what it names and run it again. On Linux, install the unit again, since the one systemd
+   runs is a copy; this does not start or stop anything:
+   ```bash
+   sudo cp deploy/hrserv.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   ```
+7. Restart Postgres so it reads the tracked file (second restart), then run the reload and
+   query in §"Check a node's replication rule": the rule in use must now come from the
+   node's file.
+   ```bash
+   dc restart postgres
+   ```
+8. `scripts/configure_pg_hba.sh --check` must now pass. Carry on with the deploy as usual.
+
+When every node has moved, delete the entry "Nodes whose replication rule is still an edit
+of `pg_hba.conf`" from `docs/FOLLOWUPS.md` and the "A node has not moved" part of the rule
+in `AGENTS.md`.
 
 ### Inspect a specific submission
 
@@ -509,9 +636,11 @@ The hrfunc-web service runs on Render:
   Everything is gone. Use `dc down` (without `-v`) for restarts.
 - **Don't revoke the frontend's `api_keys` row** without rotating
   `HRFUNC_API_KEY` on Render first. See `docs/KEY_ROTATION.md`.
-- **Don't directly edit `pg_hba.conf` for replication peer changes** —
-  use `scripts/configure_pg_hba.sh <new-ip>` (on a macOS primary `--docker-range`: a
-  tailnet IP there locks the replica out). Never commit the result: this repo is public.
+- **Don't edit `pg_hba.conf` or `docker/postgres/node/pg_hba.conf` by hand for replication
+  peer changes** — use `scripts/configure_pg_hba.sh <new-ip>` (on a macOS primary
+  `--docker-range`: a tailnet IP there locks the replica out). Git ignores the node's file, so
+  nothing would show a rule added to it by hand; the boot scripts report one but do not
+  stop it loading (§"Check a node's replication rule").
 - **Don't change passwords in `docker/.env` after Postgres first boot**
   without also running `ALTER ROLE` inside psql. Postgres bakes the
   passwords into role definitions during initdb.

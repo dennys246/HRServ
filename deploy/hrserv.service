@@ -70,6 +70,13 @@ User=dennys
 # wrongly, `dc down` flushes them + the bridge, and the subsequent
 # `dc up -d` rebuilds cleanly with depends_on honored. No -v flag: the
 # named Postgres volume must survive.
+# First: this node's replication rule must be one well-formed line. Postgres starts happily
+# on an empty file, or on one with an extra rule. This reports such a file (the unit fails);
+# it does not keep it from loading, because Docker's restart policy has already started the
+# containers. On a start or a boot nothing is stopped. `systemctl restart` is different: it
+# runs ExecStop first, so with a bad file the stack goes down and stays down. Run
+# `scripts/configure_pg_hba.sh --check` before a restart.
+ExecStartPre=/opt/hrserv/scripts/configure_pg_hba.sh --check
 ExecStartPre=/usr/bin/docker compose -f /opt/hrserv/docker/${COMPOSE_ROLE_FILE} down --remove-orphans
 ExecStart=/usr/bin/docker compose -f /opt/hrserv/docker/${COMPOSE_ROLE_FILE} up -d
 ExecStop=/usr/bin/docker compose -f /opt/hrserv/docker/${COMPOSE_ROLE_FILE} down

@@ -5,12 +5,13 @@ Uses a real primary and standby (tests/postgres_pair.py). `docker` and `curl` ar
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
+import tempfile
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -165,54 +166,345 @@ def test_losing_the_primary_is_reported(check: Check, pair: PostgresPair) -> Non
     check.assert_refused(check.run(), "not connected to the primary")
 
 
-def _configure(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], Path]:
-    hba = tmp_path / "docker" / "postgres" / "pg_hba.conf"
-    if not hba.exists():
-        hba.parent.mkdir(parents=True)
-        (tmp_path / "scripts").mkdir()
-        shutil.copy(REPO_ROOT / "scripts" / "configure_pg_hba.sh", tmp_path / "scripts")
-        shutil.copy(REPO_ROOT / "docker" / "postgres" / "pg_hba.conf", hba)
+HBA = REPO_ROOT / "docker" / "postgres" / "pg_hba.conf"
+NODE_RULE = "docker/postgres/node/pg_hba.conf"
+ADDRESSES = [
+    ("100.64.1.42", "100.64.1.42/32"),
+    ("--docker-range", "172.16.0.0/12"),
+    ("127.0.0.1", "127.0.0.1/32"),
+]
+
+
+def _configure(
+    tmp_path: Path, *args: str, umask: int = 0o022
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the script from a copy of the checkout; return its result and the node's rule file."""
     script = tmp_path / "scripts" / "configure_pg_hba.sh"
+    if not script.exists():
+        script.parent.mkdir()
+        shutil.copy(REPO_ROOT / "scripts" / "configure_pg_hba.sh", script)
+        (tmp_path / "docker" / "postgres").mkdir(parents=True, exist_ok=True)
+        shutil.copy(HBA, tmp_path / "docker" / "postgres" / "pg_hba.conf")
     result = subprocess.run(
-        ["/bin/bash", script, *args], capture_output=True, text=True, check=False, timeout=10
+        ["/bin/bash", "-c", f'umask {umask:o}; exec /bin/bash "$0" "$@"', script, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
     )
-    return result, hba
+    return result, tmp_path / NODE_RULE
 
 
-def _replication_rules(hba: Path) -> list[str]:
-    lines = [ln.split() for ln in hba.read_text().splitlines() if not ln.startswith("#")]
-    return [f"{ln[2]} {ln[3]} {ln[4]}" for ln in lines if ln[1:2] == ["replication"]]
-
-
-def test_the_pg_hba_template_is_unchanged_while_nodes_edit_it_in_place() -> None:
-    """Each node's replication rule is an uncommitted edit of this tracked file, so a commit
-    that changes it stops the next pull on every node. Fix docs/FOLLOWUPS.md "A git operation
-    on a node can lose its `pg_hba.conf` rule" first, then delete this test."""
-    hba = REPO_ROOT / "docker" / "postgres" / "pg_hba.conf"
-    assert hashlib.sha256(hba.read_bytes()).hexdigest() == (
-        "5908e386b7ebe4c4d1420574f4c0d64706f6fa6fec357cb5ff43d657dcd26a6d"
-    )
-
-
-def test_pg_hba_can_be_set_for_a_peer_or_for_dockers_range_and_back(tmp_path: Path) -> None:
-    before = (REPO_ROOT / "docker" / "postgres" / "pg_hba.conf").read_text().splitlines()
-    for arg, address in [
-        ("100.64.1.42", "100.64.1.42/32"),
-        ("--docker-range", "172.16.0.0/12"),
-        ("127.0.0.1", "127.0.0.1/32"),
-    ]:
-        result, hba = _configure(tmp_path, arg)
+def test_the_replication_rule_can_be_set_for_a_peer_or_for_dockers_range_and_back(
+    tmp_path: Path,
+) -> None:
+    for arg, address in ADDRESSES:
+        # A private umask: the file must still be readable inside the container.
+        result, rule = _configure(tmp_path, arg, umask=0o077)
         assert result.returncode == 0, result.stderr
-        assert _replication_rules(hba) == [f"replicator {address} scram-sha-256"]
-        changed = [a for a, b in zip(before, hba.read_text().splitlines(), strict=True) if a != b]
-        assert len(changed) == 1, "only the replication line may change"
+        assert (
+            rule.read_text().split()
+            == f"host replication replicator {address} scram-sha-256".split()
+        )
+        assert rule.read_text().count("\n") == 1
+        # The postgres user in the container is not the user who ran the script.
+        assert stat.S_IMODE(rule.stat().st_mode) == 0o644
+        assert stat.S_IMODE(rule.parent.stat().st_mode) == 0o755
+        assert os.listdir(rule.parent) == ["pg_hba.conf"], "a temporary file was left behind"
+        assert _configure(tmp_path, "--check")[0].returncode == 0
+        assert _configure(tmp_path, "--print")[0].stdout == rule.read_text()
+    # The rule used to be an edit of the tracked file, which any reset could undo.
+    assert (tmp_path / "docker" / "postgres" / "pg_hba.conf").read_bytes() == HBA.read_bytes()
 
 
-@pytest.mark.parametrize("arg", ["0.0.0.0/0", "172.16.0.0/12", "--docker", "", "999.1.1.1x"])
-def test_pg_hba_refuses_any_other_address(tmp_path: Path, arg: str) -> None:
-    result, hba = _configure(tmp_path, arg)
+@pytest.mark.parametrize(
+    "arg",
+    [
+        *("0.0.0.0/0", "172.16.0.0/12", "--docker", "", "999.1.1.1x", "1.2.3.4.5", "--"),
+        # Postgres refuses these, and only at its next start.
+        *("999.1.1.1", "1.2.3.256", "100.64.1.420", "1000.1.1.1", "010.1.2.3"),
+    ],
+)
+def test_any_other_address_is_refused_and_the_rule_is_left_as_it_was(
+    tmp_path: Path, arg: str
+) -> None:
+    result, rule = _configure(tmp_path, arg)
     assert result.returncode != 0
-    assert "REPLACE_WITH_PEER" in _replication_rules(hba)[0]
+    assert not rule.exists()
+
+    _configure(tmp_path, "100.64.1.42")
+    before = rule.read_text()
+    assert _configure(tmp_path, arg)[0].returncode != 0
+    assert rule.read_text() == before
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "",
+        "\n",
+        "# host    replication     replicator     127.0.0.1/32  scram-sha-256\n",
+        "host    replication     replicator     127.0.0.1/32  trust\n",
+        "host    replication     replicator     0.0.0.0/0  scram-sha-256\n",
+        "host    replication     replicator     10.0.0.0/8  scram-sha-256\n",
+        "host    all             all            127.0.0.1/32  scram-sha-256\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\n"
+        "host    all             all            0.0.0.0/0               trust\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\n"
+        "host    replication     replicator     100.64.1.42/32  scram-sha-256\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\ninclude other\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256 clientcert=verify-ca\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\r\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\n\n",
+        "host    replication     replicator     999.1.1.1/32  scram-sha-256\n",
+        "host    replication     replicator     100.64.1.420/32  scram-sha-256\n",
+        "host    replication     replicator     127.0.0.1/32  scram-sha-256\n\0host all all all trust\n",
+    ],
+    ids=[
+        "missing",
+        "empty",
+        "blank",
+        "commented",
+        "trust",
+        "everyone",
+        "a wider range",
+        "another database",
+        "extra trust rule",
+        "two peers",
+        "an include",
+        "an option after the method",
+        "no newline",
+        "a carriage return",
+        "a blank second line",
+        "an address Postgres refuses",
+        "a number past 255",
+        "a rule after a NUL",
+    ],
+)
+@pytest.mark.parametrize("mode", ["--check", "--print"])
+def test_a_rule_file_the_script_did_not_write_is_refused(
+    tmp_path: Path, content: str | None, mode: str
+) -> None:
+    """Git ignores this file, so nothing else would show a rule added to it by hand."""
+    if content is not None:
+        (tmp_path / NODE_RULE).parent.mkdir(parents=True)
+        (tmp_path / NODE_RULE).write_text(content)
+    result, _ = _configure(tmp_path, mode)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "pg_hba.conf" in result.stderr
+
+
+def test_a_directory_where_the_rule_file_should_be_is_refused(tmp_path: Path) -> None:
+    (tmp_path / NODE_RULE).mkdir(parents=True)
+    assert _configure(tmp_path, "--check")[0].returncode == 1
+    assert _configure(tmp_path, "127.0.0.1")[0].returncode != 0
+    assert os.listdir(tmp_path / NODE_RULE) == [], "the rule was written inside the folder"
+
+
+@pytest.mark.parametrize("unreadable", ["file", "folder"])
+def test_a_rule_the_container_could_not_read_is_refused(tmp_path: Path, unreadable: str) -> None:
+    """Postgres runs as another user in the container, and a Linux mount keeps these modes."""
+    _, rule = _configure(tmp_path, "127.0.0.1")
+    target = rule if unreadable == "file" else rule.parent
+    target.chmod(0o600 if unreadable == "file" else 0o700)
+    result, _ = _configure(tmp_path, "--check")
+    assert result.returncode == 1
+    assert "readable" in result.stderr
+
+
+def test_a_linked_rule_folder_is_refused(tmp_path: Path) -> None:
+    """Docker mounts the folder itself, so a link to somewhere else would mount as a link."""
+    _, rule = _configure(tmp_path, "127.0.0.1")
+    elsewhere = tmp_path / "elsewhere"
+    rule.parent.rename(elsewhere)
+    rule.parent.symlink_to(elsewhere)
+    assert _configure(tmp_path, "--check")[0].returncode == 1
+
+
+def test_a_half_moved_node_does_not_pass_the_check(tmp_path: Path) -> None:
+    """Its rule file is written, but Postgres still reads the rule from an edited pg_hba.conf."""
+    _, rule = _configure(tmp_path, "100.64.1.42")
+    tracked = tmp_path / "docker" / "postgres" / "pg_hba.conf"
+    edited = "host    replication     replicator     100.64.1.42/32  scram-sha-256"
+    tracked.write_text(HBA.read_text().replace("include node/pg_hba.conf", edited))
+
+    result, _ = _configure(tmp_path, "--check")
+    assert result.returncode == 1
+    assert "has not finished moving" in result.stderr
+    # The move itself still needs to see and write the rule.
+    assert _configure(tmp_path, "--print")[0].stdout == rule.read_text()
+    assert _configure(tmp_path, "127.0.0.1")[0].returncode == 0
+
+
+def test_the_script_refuses_to_write_outside_a_checkout(tmp_path: Path) -> None:
+    """Run through a link from elsewhere, it would write a rule that nothing reads."""
+    _configure(tmp_path, "--check")
+    (tmp_path / "docker" / "postgres" / "pg_hba.conf").unlink()
+    result, rule = _configure(tmp_path, "127.0.0.1")
+    assert result.returncode != 0
+    assert not rule.exists()
+
+
+def test_the_rule_file_is_named_the_same_everywhere_and_git_ignores_it() -> None:
+    """The include, the two mounts and the script must agree, or Postgres will not start."""
+    includes = [ln.split()[1] for ln in HBA.read_text().splitlines() if ln.startswith("include")]
+    assert includes == ["node/pg_hba.conf"]
+    assert not [ln for ln in HBA.read_text().splitlines() if "replication" in ln.split()[1:2]]
+    for role_file in ["docker-compose.primary.yml", "docker-compose.replica.yml"]:
+        compose = (REPO_ROOT / "docker" / role_file).read_text()
+        assert "- ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" in compose
+        assert "- ./postgres/node:/etc/postgresql/node:ro" in compose
+    assert (HBA.parent / "node" / "pg_hba.conf") == REPO_ROOT / NODE_RULE
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True, check=False
+        )
+
+    assert git("check-ignore", "-q", NODE_RULE).returncode == 0, "the rule file is not ignored"
+    assert git("ls-files", "docker/postgres/node").stdout == "", "a node's rule is tracked"
+
+
+@dataclass
+class HbaCluster:
+    """One Postgres that reads the tracked pg_hba.conf, as a node's container does."""
+
+    pair: PostgresPair
+    data: Path
+    config: Path
+
+    @property
+    def rule(self) -> Path:
+        return self.config / "node" / "pg_hba.conf"
+
+    def start(self) -> subprocess.CompletedProcess[str]:
+        options = (
+            f"-p 5440 -c listen_addresses='' -c unix_socket_directories={self.data}"
+            f" -c hba_file={self.config / 'pg_hba.conf'}"
+        )
+        return subprocess.run(
+            [
+                *(self.pair.pg_bin / "pg_ctl", "-D", self.data, "-w", "-t", "30"),
+                *("-l", self.data / "log", "-o", options, "start"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+
+    def stop(self) -> None:
+        subprocess.run(
+            [self.pair.pg_bin / "pg_ctl", "-D", self.data, "-m", "immediate", "-w", "stop"],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+
+    def sql(self, query: str) -> str:
+        return subprocess.run(
+            [
+                *(self.pair.pg_bin / "psql", "-h", self.data, "-p", "5440", "-U", "postgres"),
+                *("-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qtAc", query),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        ).stdout.strip()
+
+    def log(self) -> str:
+        return (self.data / "log").read_text()
+
+
+RULES_FROM_NODE_FILE = (
+    "SELECT string_agg(address || '/' || netmask, ',') FROM pg_hba_file_rules"
+    " WHERE database = '{replication}' AND user_name = '{replicator}'"
+    " AND file_name LIKE '%/node/pg_hba.conf'"
+)
+BROKEN_RULES = "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL"
+
+
+@pytest.fixture
+def hba_cluster(pair: PostgresPair) -> Iterator[HbaCluster]:
+    # Under the pair's short folder: Unix socket names are limited to about 100 characters.
+    root = Path(tempfile.mkdtemp(dir=pair.root, prefix="hba"))
+    config = root / "etc"
+    config.mkdir()
+    shutil.copy(HBA, config / "pg_hba.conf")
+    pair.pg("initdb", "-D", str(root / "data"), "-U", "postgres", "-A", "trust", "-E", "UTF8")
+    cluster = HbaCluster(pair, root / "data", config)
+    try:
+        yield cluster
+    finally:
+        cluster.stop()
+        shutil.rmtree(root)
+
+
+def test_postgres_takes_the_replication_rule_from_the_nodes_file(
+    hba_cluster: HbaCluster, tmp_path: Path
+) -> None:
+    for arg, address in ADDRESSES:
+        _, written = _configure(tmp_path, arg)
+        hba_cluster.rule.parent.mkdir(exist_ok=True)
+        shutil.copy(written, hba_cluster.rule)
+        if arg == ADDRESSES[0][0]:
+            started = hba_cluster.start()
+            assert started.returncode == 0, hba_cluster.log()
+        else:
+            # A later change needs only a reload, not a restart. pg_hba_file_rules reads the
+            # file afresh on every query, so it cannot show that: the load time can.
+            loaded = hba_cluster.sql("SELECT pg_conf_load_time()")
+            assert hba_cluster.sql("SELECT pg_reload_conf()") == "t"
+            deadline = time.monotonic() + 30
+            while hba_cluster.sql("SELECT pg_conf_load_time()") == loaded:
+                assert time.monotonic() < deadline, "the reload never happened"
+                time.sleep(0.1)
+        ip, bits = address.split("/")
+        mask = {"32": "255.255.255.255", "12": "255.240.0.0"}[bits]
+        deadline = time.monotonic() + 30
+        while hba_cluster.sql(RULES_FROM_NODE_FILE) != f"{ip}/{mask}":
+            assert time.monotonic() < deadline, hba_cluster.sql(RULES_FROM_NODE_FILE)
+            time.sleep(0.1)
+        assert hba_cluster.sql(BROKEN_RULES) == "0"
+        assert "was not reloaded" not in hba_cluster.log()
+
+
+@pytest.mark.parametrize("state", ["no folder", "empty folder", "not a rule"])
+def test_postgres_refuses_to_start_on_a_node_nobody_configured(
+    hba_cluster: HbaCluster, state: str
+) -> None:
+    """Docker creates a missing folder empty, so that case must fail in Postgres itself."""
+    if state != "no folder":
+        hba_cluster.rule.parent.mkdir()
+    if state == "not a rule":
+        hba_cluster.rule.write_text("REPLACE_WITH_PEER_TAILSCALE_IP\n")
+    assert hba_cluster.start().returncode != 0
+    assert "pg_hba.conf" in hba_cluster.log()
+    assert "FATAL" in hba_cluster.log()
+
+
+def test_a_broken_rule_file_does_not_take_a_running_postgres_down(
+    hba_cluster: HbaCluster, tmp_path: Path
+) -> None:
+    _, written = _configure(tmp_path, "100.64.1.42")
+    hba_cluster.rule.parent.mkdir()
+    shutil.copy(written, hba_cluster.rule)
+    assert hba_cluster.start().returncode == 0, hba_cluster.log()
+
+    hba_cluster.rule.write_text("nonsense\n")
+    hba_cluster.sql("SELECT pg_reload_conf()")
+
+    deadline = time.monotonic() + 30
+    while "was not reloaded" not in hba_cluster.log():
+        assert time.monotonic() < deadline, hba_cluster.log()
+        time.sleep(0.1)
+    assert hba_cluster.sql(BROKEN_RULES) == "1", "the check must be able to see the bad file"
+    assert hba_cluster.sql("SELECT 1") == "1"
 
 
 @pytest.mark.parametrize("conf", ["primary.conf", "replica.conf"])
