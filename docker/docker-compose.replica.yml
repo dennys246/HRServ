@@ -50,6 +50,10 @@ services:
       - pg_data_replica:/var/lib/postgresql/data
       - ./postgres/replica.conf:/etc/postgresql/postgresql.conf:ro
       - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      # This node's replication rule, which pg_hba.conf includes. A directory, not the one
+      # file in it: Docker creates a missing source as an empty directory, and Postgres
+      # refuses to start on that, where a missing single file would start with no rule.
+      - ./postgres/node:/etc/postgresql/node:ro
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
       - ../migrations:/migrations:ro
     command:

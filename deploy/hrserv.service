@@ -70,6 +70,9 @@ User=dennys
 # wrongly, `dc down` flushes them + the bridge, and the subsequent
 # `dc up -d` rebuilds cleanly with depends_on honored. No -v flag: the
 # named Postgres volume must survive.
+# First, before anything is stopped: this node's replication rule must be one well-formed
+# line. Postgres starts happily on an empty file, or on one with an extra rule.
+ExecStartPre=/opt/hrserv/scripts/configure_pg_hba.sh --check
 ExecStartPre=/usr/bin/docker compose -f /opt/hrserv/docker/${COMPOSE_ROLE_FILE} down --remove-orphans
 ExecStart=/usr/bin/docker compose -f /opt/hrserv/docker/${COMPOSE_ROLE_FILE} up -d
 ExecStop=/usr/bin/docker compose -f /opt/hrserv/docker/${COMPOSE_ROLE_FILE} down

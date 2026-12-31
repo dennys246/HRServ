@@ -175,7 +175,8 @@ that never reached the new primary, and take a dump of it. Then:
    and 5. If the new primary is a Mac, note 3 above comes first.
 2. **On the old primary,** with its stack still down, set it up as a replica:
    - If it is a Mac that served a replica, stop offering its database:
-     `tailscale serve --tcp=5432 off` and `./scripts/configure_pg_hba.sh 127.0.0.1`.
+     `tailscale serve --tcp=5432 off` and `./scripts/configure_pg_hba.sh 127.0.0.1`
+     (the stack is down, so there is nothing to reload).
    - `docker/.env`: delete any `NODE_ROLE` line, and set `PRIMARY_TAILSCALE_IP` to the new
      primary. **A leftover `NODE_ROLE=primary` makes a replica claim to be the primary.**
    - Its boot chain and `dc` alias: `docker-compose.replica.yml`. On Linux that is the drop-in

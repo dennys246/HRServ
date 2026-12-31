@@ -31,6 +31,10 @@
 # `hrserv-up.sh --print-role` prints the compose file this node would boot
 # from and changes nothing.
 #
+# It also stops before it touches Docker when this node's replication rule,
+# docker/postgres/node/pg_hba.conf, is missing or malformed
+# (scripts/configure_pg_hba.sh --check).
+#
 # Invoked by com.hrfunc.hrserv.plist. Without --print-role it restarts the
 # stack, so it is not for interactive use.
 set -euo pipefail
@@ -78,6 +82,11 @@ if [[ $# -eq 1 && "$1" == "--print-role" ]]; then
     exit 0
 fi
 [[ $# -eq 0 ]] || die "unknown argument: $1"
+
+# Who may replicate from this node is one line in a file git ignores. Check it before the
+# stack is touched: Postgres starts happily on an empty file, or on one with an extra rule.
+"$HRSERV_DIR/scripts/configure_pg_hba.sh" --check \
+    || die "this node's replication rule is missing or malformed. The stack was not touched."
 
 compose() {
     "$DOCKER_BIN" compose \

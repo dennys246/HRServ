@@ -203,7 +203,8 @@ disk without the right role.
    ```
    The grep and the alias must name the same role file. The diff must be the role line and
    nothing else; if it holds more, stop and keep a copy of it first. `git status` may also
-   show `docker/postgres/pg_hba.conf` (the peer's address): leave it alone. Don't stash or
+   show `docker/postgres/pg_hba.conf` (that node's replication rule, from before it moved to
+   its own file: `docs/OPERATIONS.md`): leave it alone. Don't stash or
    discard anything.
 2. Write that same role where the new script reads it. The old script ignores this file,
    so this changes nothing yet:
@@ -250,6 +251,10 @@ this node has none). This section stays for any Mac still set up the old way.
   command prints nothing, the script is the older one: its role is whatever is inside it,
   the replica file unless edited. Stop and tell the owner before restarting.
   `sudo launchctl kickstart -k system/com.hrfunc.hrserv`
+- **`hrserv-up.sh` logs "replication rule is missing or malformed"**: the boot script
+  checks `docker/postgres/node/pg_hba.conf` before it touches Docker, and launchd retries
+  every 30 seconds. See `docs/OPERATIONS.md` §"Check a node's replication rule". Writing a
+  valid rule while it is retrying restarts the stack within 30 seconds.
 - **colima daemon flapping**: `tail -f /opt/hrserv/logs/launchd-colima.log`.
   A repeating "waiting for tailnet IP" → exit 1 → 30s retry loop means
   tailscaled isn't assigning the IP: `sudo brew services info tailscale`,
@@ -276,7 +281,7 @@ tailscale serve status
 
 Proxied traffic reaches Postgres from Docker's gateway address, NOT the peer's tailnet IP, so
 the usual `<peer-ip>/32` rule never matches. Run `scripts/configure_pg_hba.sh --docker-range`,
-which allows `172.16.0.0/12`. Postgres then can't tell which tailnet device is connecting. The
+which allows `172.16.0.0/12`, and reload Postgres. Postgres then can't tell which tailnet device is connecting. The
 host bind is loopback-only and `tailscale serve` accepts tailnet traffic only, so the tailnet and
 the `replicator` password are what protect it. Full steps: `docs/NEW_NODE_SETUP.md` Step 4.
 
