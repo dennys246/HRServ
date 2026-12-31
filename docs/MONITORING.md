@@ -85,7 +85,7 @@ monitoring-only hostname named for the machine:
    missing), 5-min interval, 2 consecutive failures before alerting.
 
 `hrserv-2.hrfunc.org` (big-mac-mini) exists, and the upload page's status indicator
-polls it too.
+polls it too. `hrserv-1.hrfunc.org` (jib-jab) does not yet (`docs/FOLLOWUPS.md`).
 
 Keep alerts distinguishable — a replica blip must not read like production
 down at 3am:
@@ -139,7 +139,7 @@ du -sh /var/lib/docker/volumes/hrserv_pg_data_*/ 2>/dev/null
 
 Alert threshold: < 10 GB free on the data partition.
 
-### Postgres replication lag (once a replica is streaming)
+### Postgres replication lag
 
 Check `pg_stat_replication` on the primary:
 
