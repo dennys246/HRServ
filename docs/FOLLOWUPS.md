@@ -26,6 +26,28 @@ system/com.hrfunc.hrserv | grep 'last exit code'` must say 0, and `/healthz` mus
 `"node_role":"primary"`. The exit code alone proves nothing: it is 0 today, from the last
 boot under the old script. Then delete this entry.
 
+## A pull can stop on a node's `pg_hba.conf`, and git then suggests discarding it
+
+**Where:** `docker/postgres/pg_hba.conf`, as edited on each node by
+`scripts/configure_pg_hba.sh`.
+
+**Symptom:** The committed file holds a placeholder that is not a valid address, and each
+node replaces it with its replication peer. That value is an uncommitted edit of a tracked
+file, so a pull that changes the file stops and suggests stashing or discarding it. Either
+puts the placeholder back. Postgres reads the file when it starts, so nothing fails until
+its next restart, and then the database does not come up and every upload is refused. A
+stash that is re-applied badly can instead leave the wrong peer allowed.
+
+**Why deferred:** Found 2026-12-30 in the review of the Mac role move, which fixed the same
+pattern for the boot script. The real fix is the same: keep the node's value outside the
+repository and mount a generated file, so no git operation can touch it. That changes both
+role compose files and the setup of every node, while the first replica is being set up.
+`docs/OPERATIONS.md` §"Restart a service after a config change" warns about it at pull time meanwhile.
+
+**Resolve when:** the next change to `docker/postgres/pg_hba.conf` is proposed (it must not
+merge before this is fixed or the nodes are prepared for it), or once the first replica is
+streaming, whichever comes first.
+
 ## A Mac replica has no replication heartbeat
 
 **Where:** `scripts/check_replica.sh` runs from cron; macOS nodes use `deploy/launchd/`.
