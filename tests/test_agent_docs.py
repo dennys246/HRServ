@@ -53,7 +53,7 @@ SAFETY_RULES = [
     "Never run `down -v` on a production stack",
     "Check the production Mac's role before restarting its stack, and before and after any git operation",
     "Never run `git clean -x`, `git clean -X` or `git stash -a` on a node",
-    "never commit, stash, reset or discard it. Stop and tell the owner",
+    "stop and tell the owner: never commit, stash, reset or discard that file",
     "Don't run `scripts/promote_replica.sh --confirm`",
     "Never switch a node to the other role's compose file",
     "This repository is public",

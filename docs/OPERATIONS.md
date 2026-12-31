@@ -186,7 +186,9 @@ The line can hold a real address: never paste it into a PR, issue or commit.
 ### Moving a node whose replication rule is an edit of `pg_hba.conf`
 
 A node set up before the rule file existed has its rule as an uncommitted edit of the tracked
-`docker/postgres/pg_hba.conf`. A pull stops on it. Move the node in this order: every state
+`docker/postgres/pg_hba.conf`. A pull stops on it. big-mac-mini and jib-jab had both moved by
+2026-12-31, so no known node is in this state; this stays for a checkout that turns up from
+before then. Move the node in this order: every state
 below survives a restart or a reboot. On a node with a running stack it restarts Postgres
 twice, a few seconds each, and a primary refuses uploads meanwhile. Ask the owner before
 starting on a production node.
@@ -263,10 +265,6 @@ starting on a production node.
    dc restart postgres
    ```
 8. `scripts/configure_pg_hba.sh --check` must now pass. Carry on with the deploy as usual.
-
-When every node has moved, delete the entry "Nodes whose replication rule is still an edit
-of `pg_hba.conf`" from `docs/FOLLOWUPS.md` and the "A node has not moved" part of the rule
-in `AGENTS.md`.
 
 ### Inspect a specific submission
 
