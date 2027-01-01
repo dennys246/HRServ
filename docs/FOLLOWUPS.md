@@ -333,8 +333,8 @@ ERROR ever fires in production, it means create_pool failed for ~2
 minutes straight — which is a real outage worth alerting on.
 
 **Why deferred:** No external alerting / log-monitoring beyond
-UptimeRobot today. UptimeRobot will catch the symptom (`/healthz` down
-for ~2 min) but won't tell us why.
+UptimeRobot today. UptimeRobot catches the symptom (`/healthz` down
+for ~2 min) only if one of its 5-minute checks lands in it, and won't tell us why.
 
 **Resolve when:** Setting up structured log shipping / alerting (Phase
 2c or later). Add a specific alert rule for the ERROR log line:
