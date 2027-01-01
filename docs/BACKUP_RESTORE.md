@@ -243,4 +243,5 @@ First keep whatever is left of the damaged database, if you can still reach it.
    §"After a failover" above. Until then it has none.
 
 If the old key may have leaked, rotate it now, after the restore (`docs/KEY_ROTATION.md`).
-Submissions made after the dump are only in the notification emails.
+Submissions made after the dump may still be in the old primary's database, if its disk survives
+(`docs/FAILOVER.md` Step 7). Otherwise they are only in the notification emails.

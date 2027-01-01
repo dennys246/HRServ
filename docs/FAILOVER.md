@@ -1,8 +1,9 @@
 # HRServ failover runbook
 
-> **STATUS (2026-12-30): there is a replica to promote; the README's "Current status" says
-> which machine.** The script and restart behavior are tested against a real primary and
-> standby (`tests/test_promote_replica.py`), but no production node has ever been promoted.
+> **STATUS (2026-12-31): there is a replica to promote; the README's "Current status" says
+> which machine.** The script is tested against a real primary and standby
+> (`tests/test_promote_replica.py`), and this runbook was rehearsed on throwaway machines
+> ("History", at the end, says what that left out). No production node has ever been promoted.
 >
 > **Never point `api.hrfunc.org` at a replica that has not been promoted.** Its `/healthz` is
 > green, but it refuses every upload.
@@ -27,8 +28,8 @@
 > upload's JSON.
 
 When the current primary is unrecoverable, promote the current replica. This is manual on
-purpose: promoting at the wrong time leaves two nodes accepting writes (split-brain), and
-their rows can't be merged afterwards. Read all the way through before doing anything.
+purpose: promoting at the wrong time leaves two nodes accepting writes (split-brain). The
+two databases can't be rejoined, and uploads have to be found and copied by hand (Step 7). Read all the way through before doing anything.
 
 This runbook says "old primary" and "new primary", not machine names, because the roles
 can swap.
@@ -77,8 +78,8 @@ script's "Last change received" can't tell you: it is also old when nobody has u
 - **It stopped after that backup:** the replica is the fresher copy. Promote it, Steps 1 to 6.
 - **It stopped before that backup:** the backup is fresher. Dump the replica's database and keep
   the dump, then do Steps 1 and 2. **Before Step 3,** restore the backup into the promoted node
-  (`docs/BACKUP_RESTORE.md` §"Restore for real", from step 2, with `dc stop hrserv` first). This
-  order has not been rehearsed.
+  (`docs/BACKUP_RESTORE.md` §"Restore for real", from step 2, with `dc stop hrserv` first).
+  Uploads made after the backup may still be on the old primary: Step 7 has how to get them.
 - **You can't tell:** treat the backup as fresher, but compare first. The script's "Newest
   submission" against the newest one in the decrypted backup shows which has more.
 
@@ -111,8 +112,9 @@ It must stop now **and not come back as a primary on its next boot.**
 3. Stop its stack: `dc down` (never `-v`). On a Mac, bare `docker compose` may reach a
    co-tenant's engine and leave HRServ running; the alias names the right one. Confirm with
    `dc ps`.
-4. If you can't reach it, carry on, but do 2 and 3 as soon as it returns. Until then item 1
-   is what keeps uploads away from it.
+4. If you can't reach it, carry on, but do 2 and 3 as soon as it returns. It starts by itself
+   and its `/healthz` says it is a healthy primary. Until then item 1 is what keeps uploads
+   away from it.
 
 ## Step 2: promote the replica
 
@@ -136,6 +138,9 @@ The script refuses to run if the old primary is still sending to this node, or i
 isn't a replica. Otherwise it promotes Postgres, writes `NODE_ROLE=primary` to `docker/.env`,
 recreates `hrserv` and waits until `/healthz` reports `primary`. If it fails partway, fix the
 cause and run it again; it continues where it stopped.
+
+After a crash or power loss the old primary can look connected for up to a minute. If the
+script says it is still streaming, wait and run it again.
 
 **After `--confirm` there is no way back.** The old primary can only return as a replica
 (Step 7).
@@ -194,8 +199,108 @@ until Step 7 gives you a replica again.
 
 ## Step 7: rebuild the old primary as a replica
 
-Its database has split from the new primary's and can't rejoin. First check it for uploads
-that never reached the new primary, and take a dump of it. Then:
+Its database has split from the new primary's and can't rejoin. First save what only it has.
+
+### Uploads that never reached the new primary
+
+Do this once the old primary is fenced (Step 1, items 2 and 3) and before you change its
+compose file. **Compare by `stored_filename`, never by `id`:** after a failover both databases
+can hand out the same id for different uploads. The files made here hold submitters' emails, so
+they stay in a private folder.
+
+**1. On the old primary,** check `type dc` first: it must name the file this node ran from as
+the primary. The other one starts another volume, whose database can look like nothing is
+missing. Then start Postgres alone, dump it, and list what it holds:
+
+```bash
+cd /opt/hrserv
+mkdir -p ~/failover && chmod 700 ~/failover
+dc up -d postgres
+until dc exec -T postgres pg_isready -U postgres -d hrserv; do sleep 1; done
+DUMP=~/failover/old-primary-$(date +%Y%m%dT%H%M%S).dump
+dc exec -T postgres pg_dump -U postgres -d hrserv --format=custom > "$DUMP"
+dc exec -T postgres pg_restore --list < "$DUMP" | grep 'TABLE DATA'
+dc exec -T postgres psql -U postgres -d hrserv -Atc "SELECT stored_filename FROM hrf_submissions" > ~/failover/old-names.txt
+wc -l ~/failover/old-names.txt
+dc exec -T postgres psql -U postgres -d hrserv -c "SELECT count(*), max(uploaded_at) FROM hrf_submissions"
+dc exec -T postgres psql -U postgres -d hrserv -c "SELECT id, created_at, expires_at, revoked_at FROM api_keys ORDER BY id"
+```
+
+Stop if any of these is not so: the dump lists both tables, `count` equals the number of lines,
+and the newest upload is about as recent as the last one you know of from before the failover.
+Otherwise "nothing is
+missing" below means nothing.
+
+**2. On the new primary,** do the same. Copy `old-names.txt` into its `~/failover` after the
+first two lines:
+
+```bash
+cd /opt/hrserv
+mkdir -p ~/failover && chmod 700 ~/failover
+dc exec -T postgres psql -U postgres -d hrserv -Atc "SELECT stored_filename FROM hrf_submissions" > ~/failover/new-names.txt
+wc -l ~/failover/new-names.txt
+dc exec -T postgres psql -U postgres -d hrserv -c "SELECT count(*), max(uploaded_at) FROM hrf_submissions"
+dc exec -T postgres psql -U postgres -d hrserv -c "SELECT id, created_at, expires_at, revoked_at FROM api_keys ORDER BY id"
+LC_ALL=C sort -o ~/failover/old-names.txt ~/failover/old-names.txt
+LC_ALL=C sort -o ~/failover/new-names.txt ~/failover/new-names.txt
+LC_ALL=C comm -23 ~/failover/old-names.txt ~/failover/new-names.txt
+```
+
+Again `count` must equal the number of lines; if an upload arrived in between, run it again. The
+last command prints the uploads only the old primary has.
+
+**3. Compare the two lists of API keys.** A key revoked only on the old primary still works on
+the new one: revoke it there too (`docs/KEY_ROTATION.md`). A key that exists only on the old
+primary must be copied before any upload made with it, or item 4 fails with
+`hrf_submissions_api_key_id_fkey`. On the **old primary**, with its label for `<label>`:
+
+```bash
+cd /opt/hrserv
+dc exec -T postgres psql -U postgres -d hrserv -c "COPY (SELECT * FROM api_keys WHERE id = '<label>') TO STDOUT" > ~/failover/key.copy
+```
+
+Copy `key.copy` to the **new primary** and load it. The caller keeps using the same key:
+
+```bash
+cd /opt/hrserv
+dc exec -T postgres psql -U postgres -d hrserv -c "COPY api_keys FROM STDIN" < ~/failover/key.copy
+```
+
+**4. If uploads are missing,** export them on the **old primary**, with the names in place of
+`<name>`:
+
+```bash
+cd /opt/hrserv
+dc exec -T postgres psql -U postgres -d hrserv -c "COPY (
+    SELECT stored_filename, original_filename, uploaded_at, submitter_email, study, doi,
+           api_key_id, client_ip, size_bytes, content_sha256, content
+    FROM hrf_submissions WHERE stored_filename IN ('<name>', '<name>') ORDER BY id
+) TO STDOUT" > ~/failover/missing.copy
+```
+
+Copy `missing.copy` to the **new primary** and load it. The rows get new ids, which is why `id`
+is left out. It loads every row or none, and the `COPY` count must match the number of names:
+
+```bash
+cd /opt/hrserv
+dc exec -T postgres psql -U postgres -d hrserv -c "COPY hrf_submissions (
+    stored_filename, original_filename, uploaded_at, submitter_email, study, doi,
+    api_key_id, client_ip, size_bytes, content_sha256, content
+) FROM STDIN" < ~/failover/missing.copy
+```
+
+**5. In every case, finish up.** Run `dc down` on the old primary (never `-v`). Then on both
+machines:
+
+```bash
+rm -f ~/failover/old-names.txt ~/failover/new-names.txt ~/failover/key.copy ~/failover/missing.copy
+```
+
+Keep every `old-primary-*.dump`, including one from an earlier failover, until the owner agrees
+that nothing in it is missing from the current primary: once its volume is gone it is the only
+copy.
+
+### Rebuild it
 
 1. **On the new primary,** let the node in and create its replication slot. Slots do not
    survive a promotion, even if the names were used before: `docs/NEW_NODE_SETUP.md` Steps 4
@@ -234,4 +339,26 @@ context for next time.
 
 ## History
 
-(none yet — keep this section append-only.)
+Append-only. Real failovers and rehearsals, newest last.
+
+### 2026-12-31: rehearsal on throwaway machines
+
+Passed. Two pairs of simulated Linux machines, each with its own Docker engine, ran the
+committed compose files and scripts on made-up data, cut off from the internet.
+
+- **Simulated power loss:** the script refused for 30 to 45 seconds, then promoted in 3. The existing API
+  key still worked, and the node came back as the primary, with its data, after two reboots.
+- **The old primary's return:** it started by itself and reported a healthy primary until it was
+  fenced. The one upload only it had was copied across with the same content and upload time,
+  and it was rebuilt as a replica with identical data.
+- **Switching back on purpose:** 5 seconds without uploads.
+- **"If the replica's copy is old":** dump, promote, stop the app, restore the encrypted backup,
+  migrate, start. Every upload in the backup came back. The one made after it stayed on the old
+  primary: fetching it was not tried in this case.
+
+The commands in Step 7 §"Uploads that never reached the new primary" were written afterwards and
+run as they stand between two throwaway databases.
+
+Not covered: the Cloudflare steps, Tailscale, systemd (its commands were run by hand), a Mac as
+either node, and an ARM primary with an x86 replica. Expect a real failover to take much longer,
+mostly in Step 3.

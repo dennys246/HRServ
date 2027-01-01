@@ -1,7 +1,7 @@
 #!/bin/bash
 # Promote this replica to primary. RUN ONLY DURING A REAL FAILOVER, on the replica,
-# after fencing the old primary. Read docs/FAILOVER.md first: two nodes accepting
-# writes at once (split-brain) can't be merged back together afterwards.
+# after fencing the old primary. Read docs/FAILOVER.md first: the databases of two nodes
+# accepting writes at once (split-brain) can't be rejoined afterwards.
 #
 # What it does:
 #   1. Checks that this node is a standby and that the old primary has stopped
