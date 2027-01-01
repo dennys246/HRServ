@@ -98,21 +98,6 @@ primary.
 **Resolve when:** a Mac is first set up as a replica. Fix: a launchd job like
 `com.hrfunc.backup.plist`, every 5 minutes, installed only where `~/.hrserv/replica.env` exists.
 
-## The old primary's volume is still on jib-jab
-
-**Where:** the Docker volume `hrserv_pg_data_primary` on jib-jab.
-
-**Symptom:** It holds the database from before the July 2026 move. Starting
-`docker-compose.primary.yml` there would start it as a primary, and it may look healthy.
-
-**Why deferred:** It is the original of data that exists otherwise only in the owner's dumps
-from 2026-12-30 (not the older one in `/var/backups/legacy-hrfuncdb/`, which is another
-database). It costs almost no disk.
-
-**Resolve when:** the owner has confirmed that the dumps, which restored cleanly in a test, are
-enough. Then remove that one volume by name, never with `down -v`, **on jib-jab only: on
-big-mac-mini the same name is the live database.** Check `hostname` first. Delete this entry and the warning in `docs/FAILOVER.md`.
-
 ## Postgres bridge IP range broadened beyond docker default
 
 **Where:** `docker/postgres/pg_hba.conf`
