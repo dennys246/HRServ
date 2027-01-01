@@ -24,11 +24,20 @@ volumes:
 networks:
   internal:
 
+# Every service caps its log at 5 files of 10 MB. Docker's default keeps everything, on the
+# disk the database is on. Applies when a container is next recreated.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     # One exact version on every node: a replica shares the primary's data files.
     image: postgres:16.16-trixie
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -78,6 +87,7 @@ services:
       dockerfile: docker/Dockerfile
     image: hrserv:local
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -100,6 +110,7 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - hrserv
     environment:

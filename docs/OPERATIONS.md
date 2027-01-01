@@ -130,9 +130,13 @@ replication rule (below), which git ignores. If the pull stops on a local change
 an edit of the file: stop and tell the owner (§"Moving a node whose replication rule is an edit
 of `pg_hba.conf`").
 
-A new Postgres version in the role file is a config change too: `dc up -d` then restarts the
-database, and uploads fail for some seconds. Read its release notes first, and update a replica
-before its primary. Run `dc pull postgres` straight after `git pull`: a reboot in between would
+Any change to the `postgres` service in the role file (a new version, a mount, its `logging`)
+is a config change too: the next `dc up -d` replaces the container, which restarts the
+database, and uploads fail for some seconds. `dc up -d hrserv` and `dc up -d cloudflared` can
+do the same, since they bring the services they depend on up to date. Run
+`scripts/configure_pg_hba.sh --check` first: Postgres will not start on a bad rule file. A
+replica reconnects by itself. For a new version, read its release notes first, and update a
+replica before its primary. Run `dc pull postgres` straight after `git pull`: a reboot in between would
 otherwise keep the node down until the download finishes.
 
 If the new code needs a value in `docker/.env` that the node doesn't have yet, add it before
@@ -359,8 +363,9 @@ Common fixes:
 - hrserv worker crash → uvicorn restarts automatically; check why
 - Disk full → with Postgres down, `colima ssh -- df -h /var/lib/docker` on a Mac, or
   `df -h /var/lib/docker` on Linux. Plain `df -h` on a Mac measures the wrong disk:
-  `docs/MONITORING.md` §"Disk space on the primary". Then clean up Docker layers or rotate
-  logs. On a Mac the engine is shared with a co-tenant, so ask before pruning anything
+  `docs/MONITORING.md` §"Disk space on the primary". Then clean up Docker layers: HRServ's
+  container logs are capped at 50 MB a service, so they are not the cause. On a Mac the
+  engine is shared with a co-tenant, so ask before pruning anything
 
 ### Symptom: uploads succeed but `hrf_submissions` doesn't grow
 

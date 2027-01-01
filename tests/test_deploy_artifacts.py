@@ -7,7 +7,8 @@ scripts are syntactically valid bash with the invariants the runbook
 documents (bounded waits, correct compose files), and the macOS compose
 override actually overrides the tailnet-IP port bind that cannot work under
 Colima. The deliberate-reboot drill in deploy/launchd/README.md is the real
-integration test.
+integration test. One test here is for every node: both role compose files
+cap every service's log.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LAUNCHD_DIR = REPO_ROOT / "deploy" / "launchd"
@@ -545,3 +547,15 @@ def test_install_requires_colima_autoactivate_off() -> None:
     text = (LAUNCHD_DIR / "install.sh").read_text()
     assert "autoActivate:[[:space:]]*false" in text
     assert '.colima/default/colima.yaml"' in text
+
+
+@pytest.mark.parametrize("role_file", ROLE_FILES)
+def test_every_service_caps_its_log(role_file: str) -> None:
+    """Docker keeps a container's whole log by default, on the disk the database is on."""
+    compose = yaml.safe_load((REPO_ROOT / "docker" / role_file).read_text())
+    assert set(compose["services"]) == {"postgres", "hrserv", "cloudflared"}
+    for name, service in compose["services"].items():
+        assert service.get("logging") == {
+            "driver": "json-file",
+            "options": {"max-size": "10m", "max-file": "5"},
+        }, f"{role_file}: {name} does not have the 5 x 10 MB log cap"

@@ -73,7 +73,8 @@ its thresholds table.
 by hand, monthly, and nothing reminds anyone to do it. A disk that fills between checks stops
 Postgres: uploads fail, and the PROD monitor is the first alert. On big-mac-mini that disk is
 the Colima VM's, shared with a co-tenant's stack, so it can fill for reasons outside HRServ.
-The compose files set no log rotation, so container logs may grow on the same disk.
+HRServ's own container logs are capped at 50 MB a service (150 MB a node) once its containers
+have been recreated from the current role files; a co-tenant's are not HRServ's to cap.
 
 **Why deferred:** Growth is slow (gigabytes a year), a missing replica can hold at most 4 GB
 of changes (`max_slot_wal_keep_size`), and no job that a person hears from runs on the

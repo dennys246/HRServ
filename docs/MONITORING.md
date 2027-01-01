@@ -258,33 +258,28 @@ Status is also visible in the Cloudflare dashboard → Networks → Tunnels.
 The biggest observability gap:
 
 - **Render logs**: ~7 days on free tier (varies)
-- **HRServ container logs**: only as long as the container runs
-  (`dc logs` shows what's currently buffered, not historical)
-- **Postgres logs**: inside the container, lost on `dc down`
+- **HRServ, Postgres and cloudflared container logs**: only as long as the container
+  exists, and only its newest 50 MB: both role files cap every service's log at 5 files of
+  10 MB. `dc down`, which every boot runs, deletes them. A flood of refused requests can push
+  older lines out within hours, and refused attempts are recorded nowhere else
 - **No structured persistent log store** anywhere
+
+The log cap is there to protect the disk, not to keep history. It takes effect when a
+container is next recreated: the first `dc up -d` after the pull replaces all three
+containers, Postgres included, so uploads fail for some seconds (`docs/OPERATIONS.md`
+§"Restart a service after a config change"); otherwise at the next boot. `dc restart` does
+not apply it.
 
 Suggested mitigations, in priority order:
 
-1. **Docker logging driver with rotation** — configure
-   both role files with:
-   ```yaml
-   logging:
-     driver: json-file
-     options:
-       max-size: 10m
-       max-file: 5
-   ```
-   on each service. At least keeps recent logs accessible across container
-   restarts.
-
-2. **A nightly log archive** — `docker compose logs hrserv > /var/log/hrserv/hrserv-$(date).log`
+1. **A nightly log archive** — `docker compose logs hrserv > /var/log/hrserv/hrserv-$(date).log`
    via cron, with `logrotate` keeping 30 days. Gives you offline-grepable
    logs.
 
-3. **Render log download** — Render exposes a "Logs → Download" feature
+2. **Render log download** — Render exposes a "Logs → Download" feature
    for time windows. Useful after an incident, before the logs age out.
 
-4. (Future) **Loki + Grafana** or a similar SaaS — overkill for current
+3. (Future) **Loki + Grafana** or a similar SaaS — overkill for current
    scale.
 
 ## Render-side monitoring
