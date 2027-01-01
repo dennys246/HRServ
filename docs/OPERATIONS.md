@@ -357,7 +357,10 @@ dc logs --tail 100 postgres
 Common fixes:
 - Postgres OOM kill → bump memory limits in compose; investigate the query
 - hrserv worker crash → uvicorn restarts automatically; check why
-- Disk full → `df -h`; clean up Docker layers or rotate logs
+- Disk full → with Postgres down, `colima ssh -- df -h /var/lib/docker` on a Mac, or
+  `df -h /var/lib/docker` on Linux. Plain `df -h` on a Mac measures the wrong disk:
+  `docs/MONITORING.md` §"Disk space on the primary". Then clean up Docker layers or rotate
+  logs. On a Mac the engine is shared with a co-tenant, so ask before pruning anything
 
 ### Symptom: uploads succeed but `hrf_submissions` doesn't grow
 

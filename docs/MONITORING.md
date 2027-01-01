@@ -164,14 +164,46 @@ dc exec postgres psql -U hrserv -d hrserv -c \
 
 The data dir grows with every submission. With JSONB ~10-50 KB per row
 and (rough estimate) ~10 submissions per week, growth is slow — gigabytes
-per year. But the docker layer cache also grows. Check monthly:
+per year. But the docker layer cache also grows, by default on the same disk.
+
+The fastest thing to fill it is neither: while the replica is away, the primary keeps the
+changes it has missed, up to 4 GB (`max_slot_wal_keep_size`, `docs/NEW_NODE_SETUP.md` Step 5).
+If the disk does fill, Postgres stops and uploads fail; the PROD monitor is then the first
+and only alert.
+
+Check monthly, on the node, with the stack up. The first command shows the disk the database is on and how much
+of it is free; the second, how much the database uses:
 
 ```bash
-df -h /
-du -sh /var/lib/docker/volumes/hrserv_pg_data_*/ 2>/dev/null
+dc exec -T postgres df -h /var/lib/postgresql/data
 ```
 
-Alert threshold: < 10 GB free on the data partition.
+```bash
+dc exec -T postgres du -sh /var/lib/postgresql/data
+```
+
+Ask from inside the container, as above: it reports the filesystem the database's volume is
+on, whatever the node. On a Mac that is the Colima VM's data disk, whose size is the DISK
+column of `colima list` for the `default` profile, so neither of these measures it:
+
+- `df -h /` on the Mac measures the Mac's own disk, which can be nearly empty while the
+  VM's is full.
+- `colima ssh -- df -h /` measures the VM's root filesystem, a separate and smaller one.
+
+On big-mac-mini on 2026-12-31 the data disk was 59G with 45G free, and the database used
+114M of it: the rest is images and whatever else runs in that VM. It is shared with every
+other stack there, a co-tenant's included.
+
+If the Postgres container is not running, the commands above fail. Measure the same
+filesystem from outside it: on a Mac `colima ssh -- df -h /var/lib/docker`, on Linux
+`df -h /var/lib/docker` (Docker's default data directory).
+
+Threshold: less than 10 GB free on that disk. Nothing watches it: this is a check by hand,
+and no alert fires (`docs/FOLLOWUPS.md`, "Nothing watches a node's disk").
+
+The same two commands work on a replica, with its own `dc` alias. Run them there too: a full
+disk on the replica stops replication (the replica heartbeat then alerts), and jib-jab's disk
+also holds a year of backups.
 
 ### Postgres replication lag
 
@@ -272,7 +304,7 @@ until you've run the system for a while and have a sense of normal:
 | PROD keyword missing | 2 failed checks in a row (checks run every 5 min) | SEV1 — wake up Denny |
 | Tunnel "Inactive" in Cloudflare dashboard | 5 min | SEV2 |
 | `hrf_submissions` no new rows | 7+ days during active period | SEV3 — investigate during normal hours |
-| Disk on the primary < 5GB free | once | SEV2 |
+| Disk on the primary < 10 GB free (checked by hand; no monitor: `docs/FOLLOWUPS.md` "Nothing watches a node's disk") | once | SEV2 |
 | Replica heartbeat missing | 15+ min | SEV2 |
 
 Adjust as you learn what "normal" looks like.

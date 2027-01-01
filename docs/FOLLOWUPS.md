@@ -64,6 +64,27 @@ the primary down for a stray blank line (owner's decision, 2026-12-30: report on
 **Resolve when:** a recurring job a person hears from exists to carry it. The nightly
 backup and its heartbeat are the obvious one: run `--check` there and fail the heartbeat.
 
+## Nothing watches a node's disk
+
+**Where:** `docs/MONITORING.md` §"Disk space on the primary"; the "Disk on the primary" row of
+its thresholds table.
+
+**Symptom:** The threshold (less than 10 GB free on the disk the database is on) is checked
+by hand, monthly, and nothing reminds anyone to do it. A disk that fills between checks stops
+Postgres: uploads fail, and the PROD monitor is the first alert. On big-mac-mini that disk is
+the Colima VM's, shared with a co-tenant's stack, so it can fill for reasons outside HRServ.
+The compose files set no log rotation, so container logs may grow on the same disk.
+
+**Why deferred:** Growth is slow (gigabytes a year), a missing replica can hold at most 4 GB
+of changes (`max_slot_wal_keep_size`), and no job that a person hears from runs on the
+primary except the nightly backup.
+
+**Resolve when:** the nightly backup script next changes. Fix sketch: `scripts/backup.sh`
+already runs commands in the Postgres container; have it run `df` on the data directory
+there and fail, without the heartbeat, below the threshold. The replica needs the same in
+`scripts/check_replica.sh`, since the backup refuses to run on a replica. Do it together
+with "Nothing checks a node's replication rule between boots", which waits on the same job.
+
 ## A Mac replica has no replication heartbeat
 
 **Where:** `scripts/check_replica.sh` runs from cron; macOS nodes use `deploy/launchd/`.
