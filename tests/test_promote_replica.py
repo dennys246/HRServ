@@ -281,3 +281,22 @@ def test_steps_the_script_names_exist_in_the_runbook() -> None:
     assert set(re.findall(r"Step (\d+)", script)) == set(topics)
     for number, topic in topics.items():
         assert topic in headings[number], f"Step {number} is now {headings[number]!r}"
+
+
+def test_runbook_recovers_every_column_of_a_missing_upload(pair: Pair) -> None:
+    """The runbook copies uploads only the old primary has, naming each column but the id.
+    A column added by a later migration and not listed there would be lost silently."""
+    runbook = (REPO_ROOT / "docs" / "FAILOVER.md").read_text(encoding="utf-8")
+    exported = re.search(
+        r"COPY \(\s*SELECT (stored_filename.+?)\s+FROM hrf_submissions", runbook, re.DOTALL
+    )
+    loaded = re.search(r"COPY hrf_submissions \((.+?)\) FROM STDIN", runbook, re.DOTALL)
+    assert exported and loaded
+    columns = [[c.strip() for c in m.group(1).split(",")] for m in (exported, loaded)]
+    assert columns[0] == columns[1], "export and load must name the same columns in order"
+    schema = pair.sql(
+        "primary",
+        """SELECT string_agg(column_name, ',') FROM information_schema.columns
+           WHERE table_name = 'hrf_submissions' AND column_name <> 'id'""",
+    )
+    assert sorted(columns[0]) == sorted(schema.split(","))
