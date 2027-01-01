@@ -8,6 +8,22 @@ The AGENTS.md rule is no band-aids without a planned fix moment — this file
 *is* the planned-fix-moment record. Anything not listed here should be
 fixed-at-root, not deferred.
 
+## Short or repeating outages on the primary alert nobody
+
+**Where:** the UptimeRobot monitors in `docs/MONITORING.md`; all of them wait for two failed
+checks in a row, 5 minutes apart.
+
+**Symptom:** An outage on the primary shorter than 5 minutes alerts nobody, and one of 5 to
+10 minutes alerts only if two checks land in it. A primary that fails in short spells, such
+as a restart loop with healthy gaps, alerts only when two checks in a row happen to fail.
+The only witness is a researcher whose upload fails.
+
+**Why deferred:** The owner's decision, 2026-12-31: alerting on the first failed check could
+page for any restart or a single busy moment. Nothing else watches the primary's logs yet.
+
+**Resolve when:** log alerting exists (see "Boot-resilience: monitor for "all retries
+exhausted" log line" below), or a researcher reports a failed upload that no alert covered.
+
 ## The Mac's boot chain is unproven with nobody logged in, and after a power cut
 
 **Where:** `deploy/launchd/` on big-mac-mini; `deploy/launchd/README.md` (design goal, "no
@@ -333,33 +349,13 @@ ERROR ever fires in production, it means create_pool failed for ~2
 minutes straight — which is a real outage worth alerting on.
 
 **Why deferred:** No external alerting / log-monitoring beyond
-UptimeRobot today. UptimeRobot catches the symptom (`/healthz` down
-for ~2 min) only if one of its 5-minute checks lands in it, and won't tell us why.
+UptimeRobot today. UptimeRobot misses one such failure: its monitors alert only after
+two failed checks 5 minutes apart, and `/healthz` is down for about 2 minutes. If the
+failure repeats until the outage passes 5 to 10 minutes it does alert, but won't tell us why.
 
 **Resolve when:** Setting up structured log shipping / alerting (Phase
 2c or later). Add a specific alert rule for the ERROR log line:
 `grep -E "create_pool failed after.*attempts"`.
-
-## cloudflared boot race audit
-
-**Where:** `docker/docker-compose.primary.yml` cloudflared container.
-
-**Symptom (today, none observed):** Cloudflared dials out over the
-host's default route (not Tailscale), so it doesn't share the
-tailscale-IP-not-yet-assigned race. But it `depends_on: hrserv` in
-compose, which is up-time-only ordering — if hrserv is slow to come up
-and cloudflared starts in parallel, cloudflared retries the upstream
-connection until hrserv is healthy. Worth verifying this retry loop is
-real and doesn't have an inverse race that would manifest only at boot.
-
-**Why deferred:** No observed failure mode. The wait-for-tailscale fix
-on docker.service applies to the daemon, so cloudflared also benefits
-from waiting for tailscale before starting — but the question is
-specifically about hrserv-becoming-healthy timing for cloudflared.
-
-**Resolve when:** Investigate after the next clean reboot — run
-`docker compose logs cloudflared --since 2m` and look for any
-"connection refused" / "no such host" lines during boot.
 
 ## replica.conf's primary_conninfo env-expansion comment is false
 

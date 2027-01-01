@@ -45,14 +45,21 @@ Setup (UptimeRobot example):
    - Type: Keyword
    - URL: `https://api.hrfunc.org/healthz`
    - Interval: 5 minutes
-   - Alert when the keyword above is missing, on the first failed check
+   - Alert when the keyword above is missing, after 2 failed checks in a row
 3. Alert contacts: Pushover + email
 4. Add a second monitor for `https://hrfunc.org/` (or `www.hrfunc.org/`)
    — covers the frontend's availability too
 
-Result: an outage of 5 minutes or more always alerts, within 5 minutes of starting. A shorter
-one alerts only if a check lands in it. Resolves itself at the first check after health
-returns.
+Result, with checks 5 minutes apart: an outage of 10 minutes or more always alerts, between
+5 and 10 minutes after it starts. One shorter than 5 minutes never alerts; one between 5 and
+10 alerts only if two checks land in it. No other monitor covers those: the per-node
+monitors wait for two checks too, and the heartbeats watch the replica and the backups. A
+primary that fails in short spells, such as a restart loop, alerts only when two checks in a
+row happen to fail. Resolves itself at the first check after health returns.
+
+The owner changed it to this on 2026-12-31 from alerting on the first failed check, which
+could page for any restart on the primary whose gap a check landed in, and for a single
+busy moment (the 503 described above).
 
 This timing is the PROD monitor's setting as the owner reported it on 2026-12-31. No test
 can see UptimeRobot: to re-check, open the HRServ PROD monitor's settings there and compare
@@ -107,7 +114,7 @@ down at 3am:
 
 | Monitor name | URL | Keyword | Alerts after (5-min interval) | Alert contacts | Severity |
 |---|---|---|---|---|---|
-| HRServ PROD | `https://api.hrfunc.org/healthz` | the full text above | 1 failed check | Pushover + email | SEV1 — wake up Denny |
+| HRServ PROD | `https://api.hrfunc.org/healthz` | the full text above | 2 failed checks in a row | Pushover + email | SEV1 — wake up Denny |
 | HRServ big-mac-mini | `https://hrserv-2.hrfunc.org/healthz` | `"status":"ok"` | 2 failed checks in a row | email only | SEV2 — business hours |
 | HRServ jib-jab | `https://hrserv-1.hrfunc.org/healthz` | `"status":"ok"` | 2 failed checks in a row | email only | SEV2 — business hours |
 | Frontend (recommended) | `https://hrfunc.org/` | none | not recorded here | Pushover + email | SEV1 |
@@ -125,11 +132,14 @@ primary has a per-machine monitor.
 `docs/FAILOVER.md` Step 7, the machine has probably come back as a second primary:** do Step 1,
 items 2 and 3, at once. No monitor says so directly.
 
-Expect anything that stops HRServ or Postgres on the primary (a reboot drill, a deploy, a
-restart after a config change) to page through the PROD monitor if one of its checks lands
-in the gap: about two minutes for a reboot, seconds for a restart. A per-node monitor waits
-for two failed checks, so it alerts only if the gap runs long. Either is the alert chain
-working, not an incident, if the next check clears it.
+The PROD monitor and the per-node monitors all wait for two failed checks in a row, so
+what stops HRServ or Postgres briefly (a reboot drill, a deploy, a restart after a config
+change) should not alert: about two minutes for a reboot, seconds for a restart. An alert
+means two checks 5 minutes apart both failed: one gap longer than 5 minutes, or two short
+ones that each caught a check (two reboots or restarts close together). Don't assume it is
+the planned work: check the primary, starting with the triage order in
+`docs/OPERATIONS.md`. A PROD alert that has already cleared still means uploads failed for
+more than 5 minutes, or twice in a row.
 
 ## Beyond uptime — what else to track
 
@@ -259,7 +269,7 @@ until you've run the system for a while and have a sense of normal:
 
 | Alert | Threshold | Severity |
 |---|---|---|
-| PROD keyword missing | 1 failed check (checks run every 5 min) | SEV1 — wake up Denny |
+| PROD keyword missing | 2 failed checks in a row (checks run every 5 min) | SEV1 — wake up Denny |
 | Tunnel "Inactive" in Cloudflare dashboard | 5 min | SEV2 |
 | `hrf_submissions` no new rows | 7+ days during active period | SEV3 — investigate during normal hours |
 | Disk on the primary < 5GB free | once | SEV2 |
@@ -270,7 +280,8 @@ Adjust as you learn what "normal" looks like.
 ## What's NOT worth monitoring (over-alerting trap)
 
 - a transient 5xx on a single upload request — happens; investigate only if a pattern
-  emerges. This is not the PROD monitor: one failed `/healthz` check pages (SEV1)
+  emerges. A single failed `/healthz` check is the same kind of noise, which is why the
+  `/healthz` monitors wait for two
 - Cloudflare Access "challenged" hits from bots scanning `/upload_json` —
   expected background noise from internet scanners (see hrfunc-web Render
   logs flood for examples)
