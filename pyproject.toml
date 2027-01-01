@@ -30,6 +30,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "types-python-dateutil",
+    "pyyaml>=6.0",
 ]
 
 [build-system]
