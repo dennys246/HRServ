@@ -121,9 +121,11 @@ double-start races.
 ## Verify with a deliberate reboot
 
 A co-tenant's stacks restart with Colima. On the primary, uploads fail for about two
-minutes, and the production monitor (SEV1) can page the owner if one of its checks lands in
-the outage. The node's own monitor waits for two failed checks, so it alerts only if the
-boot runs long. Do not run it between 03:00 and 04:00 local time on the primary: the nightly
+minutes. The production monitor and the node's own monitor each wait for two failed checks,
+5 minutes apart, so one reboot should not alert. Two reboots about 5 minutes apart can: each
+can catch one check. If a monitor alerts, either that happened or the boot ran long: check
+the node before deciding which. Do not run it between 03:00 and 04:00 local time on the
+primary: the nightly
 backup starts at 03:15, and one the reboot interrupts or skips is not retried until the next
 night. On a primary with a replica, the replica reconnects by itself: never promote it
 during a drill.
