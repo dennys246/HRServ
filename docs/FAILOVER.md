@@ -8,10 +8,6 @@
 > **Never point `api.hrfunc.org` at a replica that has not been promoted.** Its `/healthz` is
 > green, but it refuses every upload.
 >
-> **`jib-jab` also still holds the volume of an old, separate primary.** Starting
-> `docker-compose.primary.yml` there brings up that old database, not the replica's copy. It has
-> none of the submissions since the July move, and may still look healthy.
->
 > **If the replica had stopped streaming before the primary died,** it can still be promoted.
 > See "If the replica's copy is old" below before you restore any backup.
 >
