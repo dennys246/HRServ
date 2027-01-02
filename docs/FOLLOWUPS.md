@@ -175,6 +175,12 @@ change little here: the two for request paths are switched off by default and ac
 Access rules kept in cloudflared, which HRServ does not use, and the third limits the metrics
 server's debug pages, on a port HRServ does not publish.
 
+An upgrade no longer tests HRServ's size refusal through the tunnel, because the site now
+refuses such a file first. It was last seen working on 2027-01-02, on 2026.11.2, while the
+site still ran a version that forwarded the file: HRServ answered 413 and the site showed its
+"Payload too large (limit 5242880 bytes)" reason, with no error in the tunnel's log. Only a
+caller holding the site's credentials can reach that refusal.
+
 **Resolve when:** before 2027-11-23, or sooner when a release fixes something that matters
 here; the December releases are worth a look from February 2027. Follow `docs/OPERATIONS.md`
 §"Upgrade cloudflared". To close this entry for good, something has to tell the owner when
