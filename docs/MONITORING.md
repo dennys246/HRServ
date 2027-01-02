@@ -2,8 +2,8 @@
 
 What to monitor, recommended tools, alerting thresholds. The external `/healthz`
 monitors run in UptimeRobot: production, and one per machine. The table in §"Per-node
-monitors" says how each must be set. Under "Beyond uptime", only the replica
-heartbeat is automatic.
+monitors" says how each must be set. The backup heartbeat and the Mac VM alert are
+automatic too; under "Beyond uptime", only the replica heartbeat is.
 
 ## The single most important monitor
 
@@ -52,8 +52,9 @@ Setup (UptimeRobot example):
 
 Result, with checks 5 minutes apart: an outage of 10 minutes or more always alerts, between
 5 and 10 minutes after it starts. One shorter than 5 minutes never alerts; one between 5 and
-10 alerts only if two checks land in it. No other monitor covers those: the per-node
-monitors wait for two checks too, and the heartbeats watch the replica and the backups. A
+10 alerts only if two checks land in it. Of those, only a Mac VM that dies is covered, by its
+own alert (§"Mac VM alert"): the per-node monitors wait for two checks too, and the other
+heartbeats watch the replica and the backups. A
 primary that fails in short spells, such as a restart loop, alerts only when two checks in a
 row happen to fail. Resolves itself at the first check after health returns.
 
@@ -86,6 +87,47 @@ monitor that alerts when the request does NOT arrive (healthchecks.io, or a "hea
 monitor in BetterStack or UptimeRobot): expect one every 24 hours, with 3 hours' grace, and
 send it to the same contacts as PROD. The URL works like a password, so keep it in
 `backup.env`, not here. Setup: `docs/BACKUP_RESTORE.md`.
+
+## Mac VM alert
+
+On a Mac, `deploy/launchd/bin/colima-up.sh` restarts a Colima VM that dies, usually too
+quickly for the monitors above to notice. It reports to a check of its own in healthchecks.io:
+
+- a heartbeat when the VM comes up, then every 5 minutes while Lima reports it running
+- a failure as soon as it sees that the VM died, about 45 seconds after the death. If the VM
+  dies a fourth time within an hour, it is left down and the message says so. A failure that
+  can't be sent goes out later, before the next heartbeat
+
+So "down" followed by "up" a few minutes later means the VM died and came back: read
+`logs/vm-death-<time>.log`. "Down" that stays means the VM is still down, or the Mac is off or
+offline, or nothing is watching the VM (it was stopped on purpose, or started by hand). "Up"
+says only that the VM runs, not that HRServ does: that is the PROD monitor's job.
+
+A normal reboot is over before the check notices. If the VM will be down for more than 15
+minutes, stop it first and then pause the check: a heartbeat resumes a paused check. A crash or
+power cut of the whole Mac looks like a reboot: if it is back within 15 minutes, this check says
+nothing.
+
+Setup: in healthchecks.io add a check with a period of 5 minutes and a grace of 15, and send it
+to the same contacts as PROD. Each Mac needs its own. Then on the Mac:
+
+```bash
+mkdir -p ~/.hrserv && chmod 700 ~/.hrserv
+(umask 077; echo 'VM_PING_URL=<its ping URL>' > ~/.hrserv/vm.env)
+```
+
+Put only the URL there, without `?` or anything after it. The dashboard must then show a ping,
+within 5 minutes, or on a new Mac after the reboot that starts the boot chain: a mistyped URL
+also answers 200, so the log can't tell. Then send one failure by hand and check that the
+message reaches you; the next heartbeat clears it:
+
+```bash
+(. ~/.hrserv/vm.env; curl -fsS -m 10 -d test "$VM_PING_URL/fail")
+```
+
+No restart is needed if the running `colima-up.sh` is one that has this alert.
+Another service works only if adding `/fail` to its heartbeat URL reports a failure. The URL
+works like a password, so keep it out of this repository.
 
 ## Per-node monitors — added 2026-07-15
 
@@ -301,6 +343,7 @@ until you've run the system for a while and have a sense of normal:
 | `hrf_submissions` no new rows | 7+ days during active period | SEV3 — investigate during normal hours |
 | Disk on the primary < 10 GB free (checked by hand; no monitor: `docs/FOLLOWUPS.md` "Nothing watches a node's disk") | once | SEV2 |
 | Replica heartbeat missing | 15+ min | SEV2 |
+| Mac VM died, or its heartbeat missing | at once, or 15+ min | SEV2; SEV1 on the primary if it stays down |
 
 Adjust as you learn what "normal" looks like.
 

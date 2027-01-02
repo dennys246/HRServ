@@ -16,10 +16,12 @@ checks in a row, 5 minutes apart.
 **Symptom:** An outage on the primary shorter than 5 minutes alerts nobody, and one of 5 to
 10 minutes alerts only if two checks land in it. A primary that fails in short spells, such
 as a restart loop with healthy gaps, alerts only when two checks in a row happen to fail.
-The only witness is a researcher whose upload fails.
+The only witness is a researcher whose upload fails. A Mac VM that dies is the exception: it
+has its own alert (`docs/MONITORING.md` §"Mac VM alert"), once its check is set up. A crash of
+the whole Mac that is over within 15 minutes does not trigger that one either.
 
 **Why deferred:** The owner's decision, 2026-12-31: alerting on the first failed check could
-page for any restart or a single busy moment. Nothing else watches the primary's logs yet.
+page for any restart or a single busy moment. Nothing watches the primary's logs yet.
 
 **Resolve when:** log alerting exists (see "Boot-resilience: monitor for "all retries
 exhausted" log line" below), or a researcher reports a failed upload that no alert covered.
@@ -47,22 +49,66 @@ down to this part, until the Mac has come back by itself from a real power loss,
 deliberate one while it is a replica. `pmset -g | grep autorestart` showing 1 is a
 precondition, not the proof.
 
-## Nothing restarts a Mac's Colima VM if it stops
+## The Mac's VM watcher has not been through a drill
 
-**Where:** `deploy/launchd/com.hrfunc.colima.plist`, `deploy/launchd/bin/colima-up.sh`.
+**Where:** `deploy/launchd/bin/colima-up.sh`; the drill in `deploy/launchd/README.md`.
 
-**Symptom:** `colima start --foreground` waits for a stop signal and never looks at the VM
-(read in Colima 0.10.3's source). If the VM stops or crashes, the process stays up, launchd
-reports the job as running, and uploads fail until someone restarts the VM by hand. Seen on
-2026-12-31 after a deliberate `colima stop`; a crash has not been seen. The UptimeRobot
-monitor on `/healthz` is what would notice.
+**Symptom:** The script was tested with a stand-in for colima and a throwaway Lima VM, not with
+Colima itself, a reboot or the production Mac. After a VM death the containers return through
+`restart: unless-stopped`, without the clean `down`/`up` that `hrserv-up.sh` does at boot to
+avoid a race with the network (`docs/OPERATIONS.md`, "Cloudflare 502 or 503 after a host
+reboot"). That recovery is not proven. The watcher exists only because `colima start
+--foreground` does not notice a dead VM; that is not reported to Colima yet.
 
-**Why deferred:** Found while correcting the restart instructions. The fix, a boot script
-that watches the VM and exits nonzero when it is gone, changes the production boot chain
-and must tell a crash from a deliberate `colima stop`. It needs its own design, tests and
-reboot drill.
+**Why deferred:** Each drill takes uploads down for about two minutes and restarts a
+co-tenant's containers, so the owner picks the time.
 
-**Resolve when:** the boot script is next changed, or a VM stops on its own.
+**Resolve when:** with the new script running, the reboot drill has passed twice in a row, and
+a killed VM (SIGKILL to the PID in `~/.colima/_lima/colima/ha.pid`) has ended in a 200 from
+the public `/healthz` with nobody's help, and in a "down" and then an "up" message to the owner. Then add the VM
+alert to the monitors `README.md` lists. Remove the watcher if Colima learns to do this.
+
+## A slow VM shutdown during a restart can leave the Mac's VM down
+
+**Where:** the last line of `deploy/launchd/bin/colima-up.sh`; `ExitTimeOut` in its plist.
+
+**Symptom:** If stopping the VM takes longer than 120 seconds, launchd kills colima and runs
+the script again while the VM is still stopping. Colima then says "already running", exits 0,
+and the VM finishes stopping with nothing left to start it. Found by reading the source, not
+seen. It predates the VM watcher, which does not cover it.
+
+**Why deferred:** A stop takes seconds today, and the fix needs the script to tell a VM that
+is running from one that is on its way down.
+
+**Resolve when:** a stop ever takes more than a minute, or the script is next changed.
+
+## Lima trusts an old PID for its shared network
+
+**Where:** the `BAND-AID` block in `deploy/launchd/bin/colima-up.sh`.
+
+**Symptom:** Lima up to 2.3.2 believes `_networks/user-v2/usernet_user-v2.pid` after a reboot.
+If macOS has given that PID to another program, no VM on the Mac can reach its network, and
+none starts. The script removes the file when its PID is provably another program.
+
+**Why deferred:** The real fix is Lima's: write that file with the boot record its other PID
+files have had since 2.2.1. Reproduced with 2.2.1 and 2.3.2, and reported as
+[lima-vm/lima#6112](https://github.com/lima-vm/lima/issues/6112).
+
+**Resolve when:** a Lima release fixes it and every Mac node runs it. Remove the block and its
+tests then.
+
+## A Mac's VM can hang without being noticed on the Mac
+
+**Where:** `watch_vm` in `deploy/launchd/bin/colima-up.sh`.
+
+**Symptom:** The script restarts a VM that Lima reports `Stopped`. A VM that hangs, or that
+macOS puts in an error state without ending it, can still be reported `Running`, and nothing
+on the Mac acts; the VM's heartbeat goes on too. The UptimeRobot monitor on `/healthz` is what would notice on a primary.
+
+**Why deferred:** Restarting a VM that may be alive could cut off a working Postgres, so it
+needs a reliable test of "hung" first. Not seen so far.
+
+**Resolve when:** it happens once, or the script is next changed.
 
 ## Nothing checks a node's replication rule between boots
 

@@ -100,9 +100,9 @@ def test_daemons_retry_until_first_success(name: str) -> None:
     # SuccessfulExit=false on both: relaunch on failure (colima: failed
     # start or tailnet-wait timeout; hrserv: dockerd-wait timeout), but leave
     # a clean exit alone — after hrserv's first successful down/up, runtime
-    # crash recovery belongs to compose `restart: unless-stopped`. Colima's
-    # process does not watch the VM, so this does not cover a VM that dies
-    # later (docs/FOLLOWUPS.md).
+    # crash recovery belongs to compose `restart: unless-stopped`. For a VM
+    # that dies later, colima-up.sh turns the death into a failed exit
+    # (test_colima_up.py).
     assert plist["KeepAlive"] == {"SuccessfulExit": False}
     # A failing wait loop must back off, not hot-loop.
     assert plist["ThrottleInterval"] >= 10
@@ -161,16 +161,11 @@ def test_install_verifies_repo_mounted_in_colima_vm() -> None:
     assert "colima ssh" in text, "installer no longer probes the VM for the repo mount"
 
 
-def test_colima_script_self_heals_stale_lima_state() -> None:
-    """An unclean shutdown leaves Lima claiming Running with a dead
-    hostagent socket; `colima start` then fails on inspection forever.
-    The wrapper must detect the disagreement and force-reset — without
-    this, every hard reboot needs hands (observed live 2026-07-15)."""
+def test_colima_script_reads_colimas_lima_folder() -> None:
+    """Without LIMA_HOME, limactl looks in ~/.lima (empty) instead of colima's
+    ~/.colima/_lima, and every check in the script silently sees nothing. What
+    the checks do is in test_colima_up.py."""
     text = (LAUNCHD_DIR / "bin" / "colima-up.sh").read_text()
-    assert "ha.sock" in text, "no hostagent liveness probe"
-    assert "stop -f colima" in text, "no stale-state force-reset"
-    # Without LIMA_HOME, limactl looks in ~/.lima (empty) instead of
-    # colima's ~/.colima/_lima — the probe silently never fires.
     assert 'LIMA_HOME="${LIMA_HOME:-$HOME/.colima/_lima}"' in text, "LIMA_HOME not exported"
 
 
