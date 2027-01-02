@@ -623,9 +623,10 @@ On a macOS primary `client_addr` is the Docker gateway, not the new node's tailn
 
 ### Get told when replication stops
 
-`/healthz` on the replica stays green when it loses its primary, so set up a heartbeat. In
-healthchecks.io (or similar) add a check with a period of 5 minutes and a grace of 15, then on
-the replica:
+`/healthz` on the replica stays green when it loses its primary, so set up a heartbeat. First
+do `docs/MONITORING.md` §"Before adding a healthchecks.io check", or its alert reaches nobody.
+Then in healthchecks.io (or similar) add a check with a period of 5 minutes and a grace of 15,
+and on the replica:
 
 ```bash
 mkdir -p ~/.hrserv && chmod 700 ~/.hrserv

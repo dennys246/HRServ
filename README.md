@@ -12,7 +12,7 @@ The MVP is a **receiver only** — no read/query/distribution endpoints yet. The
 schema and the streaming-replica setup are ready for those to land once the
 GitHub-hosted HRF database needs to come online.
 
-**Current status (2026-12-30):** HRServ is authoritative (cutover from the
+**Current status (2027-01-01):** HRServ is authoritative (cutover from the
 legacy backend happened 2026-05-14). Production runs on **big-mac-mini**
 (Mac Mini, macOS + Colima) behind `api.hrfunc.org` — a fresh-primary standup
 performed while jib-jab was down, with the empty-dataset trade-off accepted
@@ -20,7 +20,8 @@ deliberately. **jib-jab** (Linux, at another site) has been its streaming
 **replica** since 2026-12-30: it holds a live copy, answers `/healthz` and refuses
 uploads until someone promotes it by hand ([docs/FAILOVER.md](docs/FAILOVER.md)).
 UptimeRobot watches `/healthz` in production and on each machine, and a heartbeat
-reports when the replica stops streaming ([docs/MONITORING.md](docs/MONITORING.md)).
+reports when the replica stops streaming. Since 2027-01-01 the Mac Mini restarts its
+Colima VM if it dies, up to three times an hour, and alerts the owner ([docs/MONITORING.md](docs/MONITORING.md)).
 Encrypted backups run nightly to two other machines, one of them off-site, since
 2026-12-30 ([docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)).
 
