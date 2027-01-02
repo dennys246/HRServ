@@ -47,6 +47,23 @@ down to this part, until the Mac has come back by itself from a real power loss,
 deliberate one while it is a replica. `pmset -g | grep autorestart` showing 1 is a
 precondition, not the proof.
 
+## Nothing restarts a Mac's Colima VM if it stops
+
+**Where:** `deploy/launchd/com.hrfunc.colima.plist`, `deploy/launchd/bin/colima-up.sh`.
+
+**Symptom:** `colima start --foreground` waits for a stop signal and never looks at the VM
+(read in Colima 0.10.3's source). If the VM stops or crashes, the process stays up, launchd
+reports the job as running, and uploads fail until someone restarts the VM by hand. Seen on
+2026-12-31 after a deliberate `colima stop`; a crash has not been seen. The UptimeRobot
+monitor on `/healthz` is what would notice.
+
+**Why deferred:** Found while correcting the restart instructions. The fix, a boot script
+that watches the VM and exits nonzero when it is gone, changes the production boot chain
+and must tell a crash from a deliberate `colima stop`. It needs its own design, tests and
+reboot drill.
+
+**Resolve when:** the boot script is next changed, or a VM stops on its own.
+
 ## Nothing checks a node's replication rule between boots
 
 **Where:** `docker/postgres/node/pg_hba.conf`; `scripts/configure_pg_hba.sh --check`.

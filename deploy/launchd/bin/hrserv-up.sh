@@ -103,7 +103,7 @@ log "waiting up to ${DOCKER_WAIT_SECS}s for dockerd at $DOCKER_HOST (role file: 
 deadline=$((SECONDS + DOCKER_WAIT_SECS))
 until "$DOCKER_BIN" info >/dev/null 2>&1; do
     if (( SECONDS >= deadline )); then
-        log "ERROR: dockerd not reachable after ${DOCKER_WAIT_SECS}s — is com.hrfunc.colima healthy? (launchctl print system/com.hrfunc.colima)"
+        log "ERROR: dockerd not reachable after ${DOCKER_WAIT_SECS}s — is the VM up? (colima list; launchd can say running when it is not, see deploy/launchd/README.md, Restart the Colima VM)"
         exit 1
     fi
     sleep 5

@@ -5,9 +5,11 @@
   wait-for-tailscale.conf pair on Linux (see deploy/docker.service.d/).
 
   Waits for the tailnet IP to be assigned, then runs the Colima VM (which
-  hosts dockerd) in the foreground so launchd owns its lifecycle. KeepAlive
-  with SuccessfulExit=false means launchd restarts the VM if it dies, but a
-  clean operator `colima stop` stays stopped.
+  hosts dockerd) in the foreground so launchd can stop it cleanly. KeepAlive
+  with SuccessfulExit=false means launchd retries a start that fails. It does
+  not restart a VM that stops later: the foreground colima process only waits
+  for a signal, so it outlives the VM and launchd still sees the job running.
+  To start the VM again, see "Restart the Colima VM" in the runbook below.
 
   This is a LaunchDaemon (not a LaunchAgent): it starts at boot BEFORE any
   user logs in, which is the whole point — no auto-login required. It runs
