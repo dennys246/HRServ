@@ -110,8 +110,8 @@ with "Nothing checks a node's replication rule between boots", which waits on th
 
 **Symptom:** Both files pin 2026.6.1, released 2026-06-18. The owner chose it on 2027-01-01
 because big-mac-mini was already running it under the `latest` tag, so the pin did not change
-the program there. What jib-jab ran under `latest` was not confirmed before the pin, so there
-the pin may have been a change of version. It is six months behind. The releases since include fixes filed as
+the program there. jib-jab was running 2026.3.0 under `latest`, so there the rollout on
+2027-01-01 was an upgrade. The pin is six months behind. The releases since include fixes filed as
 vulnerabilities, by title: "Normalize request path when using access rules" (2026.10.0),
 "Allowlist debug endpoints on the metrics server" (2026.10.4), "Don't bypass access with
 matrix parameters" (2026.11.0), and dependency updates. Nobody has worked out whether any of
