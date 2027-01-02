@@ -156,32 +156,29 @@ there and fail, without the heartbeat, below the threshold. The replica needs th
 `scripts/check_replica.sh`, since the backup refuses to run on a replica. Do it together
 with "Nothing checks a node's replication rule between boots", which waits on the same job.
 
-## cloudflared is pinned to an old version
+## Nothing watches for new cloudflared releases
 
 **Where:** the `cloudflared` service in `docker/docker-compose.primary.yml` and
 `docker/docker-compose.replica.yml`.
 
-**Symptom:** Both files pin 2026.6.1, released 2026-06-18. The owner chose it on 2027-01-01
-because big-mac-mini was already running it under the `latest` tag, so the pin did not change
-the program there. jib-jab was running 2026.3.0 under `latest`, so there the rollout on
-2027-01-01 was an upgrade. The pin is six months behind. The releases since include fixes filed as
-vulnerabilities, by title: "Normalize request path when using access rules" (2026.10.0),
-"Allowlist debug endpoints on the metrics server" (2026.10.4), "Don't bypass access with
-matrix parameters" (2026.11.0), and dependency updates. Nobody has worked out whether any of
-them applies to HRServ's tunnel, which runs from a token and leaves the Access check to HRServ.
-Cloudflare's documentation says it supports versions "within one year of the most recent
-release" and that breaking changes may affect older ones. Nothing reminds anyone to raise the
-pin.
+**Symptom:** Both files pin 2026.11.2, released 2026-11-23. A node stays on it until someone
+raises the pin, and nothing reminds anyone to. Cloudflare's documentation says it supports
+versions "within one year of the most recent release" and that breaking changes may affect
+older ones. Three releases are already newer: 2026.12.0, 2026.12.1 and 2026.12.2. The last
+two change how the tunnel starts, and each of the three updates at least one dependency for a
+vulnerability.
 
-**Why deferred:** Later releases change how the tunnel starts (2026.12.1, 2026.12.2), and one
-is titled "Strip authentication data before forwarding requests" (2026.9.2). That one appears
-to concern Quick Tunnels, but whether it touches the `Cf-Access-Jwt-Assertion` header every
-upload depends on was not established. The upgrade is its own step, watched, not a side
-effect of pinning.
+**Why deferred:** The pin was raised from 2026.6.1 on 2027-01-01 to stay inside the supported
+year and to pick up five months of dependency updates. It stops at 2026.11.2 because the
+December startup changes were two weeks old. The fixes filed as vulnerabilities in between
+change little here: the two for request paths are switched off by default and act only on
+Access rules kept in cloudflared, which HRServ does not use, and the third limits the metrics
+server's debug pages, on a port HRServ does not publish.
 
-**Resolve when:** the owner has decided whether the fixes above need the upgrade now; failing
-that, before 2027-06-18. Follow `docs/OPERATIONS.md` §"Upgrade cloudflared". Still open after
-it: nothing watches for new releases.
+**Resolve when:** before 2027-11-23, or sooner when a release fixes something that matters
+here; the December releases are worth a look from February 2027. Follow `docs/OPERATIONS.md`
+§"Upgrade cloudflared". To close this entry for good, something has to tell the owner when
+the pin is more than a few months old, for example Dependabot on the compose files.
 
 ## A Mac replica has no replication heartbeat
 
