@@ -48,6 +48,10 @@ else
     echo "NOTE: no $OPERATOR_HOME/.hrserv/backup.env, so the nightly backup is not installed."
     echo "The primary needs it: docs/BACKUP_RESTORE.md"
 fi
+if [[ ! -f "$OPERATOR_HOME/.hrserv/vm.env" ]]; then
+    echo "NOTE: no $OPERATOR_HOME/.hrserv/vm.env, so nobody is told if the Colima VM dies."
+    echo "To set it up: docs/MONITORING.md, \"Mac VM alert\""
+fi
 
 # Every docker call addresses HRServ's Colima engine explicitly. The host is
 # shared (AvServ, Reflect, HRServ) and its current Docker context belongs to

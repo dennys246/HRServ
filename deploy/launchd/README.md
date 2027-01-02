@@ -5,7 +5,8 @@ The macOS equivalent of the Linux boot orchestration
 Written for the Mac Mini (`big-mac-mini`). The reboot drill below passed there twice in a
 row on 2026-12-30, as a primary with a replica attached, though a co-tenant's VM stayed down
 after it. A user was logged in at the console during the second run at least; the first
-was not recorded. A boot with nobody logged in and a boot after a power cut are untested on
+was not recorded. `colima-up.sh` has changed since and has not been through the drill
+(`docs/FOLLOWUPS.md`). A boot with nobody logged in and a boot after a power cut are untested on
 the current scripts (`docs/FOLLOWUPS.md`).
 
 Design goal, same as Linux: **a cold boot with nobody logged in ends with the
@@ -19,7 +20,7 @@ hang.
 | Container runtime at boot | `docker.service` (systemd) | `com.hrfunc.colima.plist` → `bin/colima-up.sh` → `colima start --foreground --activate=false` |
 | Wait for tailnet IP first | `ExecStartPre=tailscale wait` drop-in, `TimeoutStartSec=120` | poll loop in `colima-up.sh` for the *specific* `TAILSCALE_IP` from `docker/.env`, 120s bound, launchd retries every 30s |
 | Clean stack up on boot | `hrserv.service` (oneshot: `dc down && dc up -d`) | `com.hrfunc.hrserv.plist` → `bin/hrserv-up.sh` (waits for dockerd, then `compose down && up -d`) |
-| Runtime crash recovery | compose `restart: unless-stopped` | same for containers (see comments in `hrserv.service`); nothing restarts the VM itself (`docs/FOLLOWUPS.md`) |
+| Runtime crash recovery | compose `restart: unless-stopped` | same for containers (see comments in `hrserv.service`); `colima-up.sh` starts a VM that died again, up to 3 times an hour, and alerts |
 | Ordering between units | `After=`/`Requires=` | launchd has no dependency graph — ordering is enforced by the wait loops in the scripts |
 
 Both daemons are **LaunchDaemons** (start at boot, before login — no
@@ -115,6 +116,8 @@ anything — `com.hrfunc.hrserv` runs `compose down && up -d` the moment it
 loads, which would kill a manually-started stack. The next reboot activates
 the chain, and that reboot is the verification drill.
 
+Also set up the alert for a VM that dies: `docs/MONITORING.md` §"Mac VM alert".
+
 If Colima is currently managed by `brew services start colima`, stop that
 first (`brew services stop colima`) — two owners of the same VM means
 double-start races.
@@ -189,8 +192,8 @@ them as commands, which fail harmlessly. Every real command still runs.
 cd /opt/hrserv
 launchctl print system/com.hrfunc.colima | grep -E 'state|last exit code'
 colima list
-# want: state = running, and `default` Running. The first alone is weak: it stays
-# "running" after the VM has stopped.
+# want: state = running, and `default` Running. The first alone is weak: it can stay
+# "running" for a minute, or for good after repeated crashes, with the VM down.
 
 launchctl print system/com.hrfunc.hrserv | grep -E 'state|last exit code'
 # want: state = not running, last exit code = 0 (oneshot, already exited).
@@ -364,8 +367,8 @@ this node has none). This section stays for any Mac still set up the old way.
   `colima stop && colima start --activate=false`, then `dc up -d`.
 
   The `-k` is required. The `colima start --foreground` process that launchd runs stays alive
-  after a `colima stop`, so launchd still counts the job as running and a plain `kickstart`
-  does nothing (uploads were down 7 minutes on 2026-12-31 because of this).
+  for up to a minute after a `colima stop`, and until it ends a plain `kickstart` does nothing
+  (uploads were down 7 minutes on 2026-12-31, when it never ended).
 
   Wait until `/opt/hrserv/logs/launchd-colima.log` ends with a new "keeping Colima in the
   foreground" line; `Running` in `colima list` comes earlier, before Docker is ready. Then
@@ -373,9 +376,23 @@ this node has none). This section stays for any Mac still set up the old way.
   `dc exec` command in `docs/OPERATIONS.md` §"Quick health check". On the primary the public
   address must answer 200 too, because only that goes through the tunnel. On a replica it says
   nothing: it always reaches the primary.
-- **The VM is down but launchd says `com.hrfunc.colima` is running**: same cause. That process
-  waits for a stop signal and does not watch the VM, so launchd does not restart a VM that
-  dies. Restart it as above.
+- **The VM stopped by itself**: `colima-up.sh` checks it every 15 seconds. About 45 seconds
+  after it dies, the script ends colima with an error and launchd starts the VM again. The
+  containers should come back with it, but without the clean `down`/`up` of a boot, and that
+  is not proven yet: check `/healthz`, and if it is not 200, bring the stack up with the
+  `com.hrfunc.hrserv` command above. Lima's last log lines are kept in `logs/vm-death-<time>.log`:
+  read them, because each death cuts Postgres off mid-write. The owner is alerted each time, if
+  `~/.hrserv/vm.env` is set up (`docs/MONITORING.md` §"Mac VM alert"). If it dies a fourth
+  time within an hour, the script leaves the VM down and logs "needs a person"; restart it as above once you know why.
+  A `colima stop` is not a death: the VM stays down and the job ends. A `colima start` by hand
+  is not watched: use the command above instead. With a Lima older than 2.2.1, a VM whose host
+  agent was killed also counts as stopped on purpose and stays down.
+- **`colima-up.sh` logs "needs a person" or "leaving everything alone"**: Lima's saved state
+  disagrees with what is running, and the script could not prove the VM is down. It never
+  forces a stop, because that kills whatever program now has the saved PID. Tell the owner.
+  Check what each PID in `~/.colima/_lima/colima/vz.pid` and `ha.pid` is
+  (`ps -ww -o command= -p PID`) before changing anything. An empty file names nothing: if no
+  `limactl hostagent` process names this VM's folder, it can be moved away.
 - **`hrserv-up.sh` logs "replication rule is missing or malformed"**: the boot script
   checks `docker/postgres/node/pg_hba.conf` before it touches Docker, and launchd retries
   every 30 seconds. See `docs/OPERATIONS.md` §"Check a node's replication rule". Writing a

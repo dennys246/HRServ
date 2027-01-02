@@ -578,6 +578,8 @@ The installer checks preconditions, renders your username into the plists,
 and installs them WITHOUT starting anything — the next reboot activates the
 chain.
 
+Then set up the alert for a VM that dies: `docs/MONITORING.md` §"Mac VM alert".
+
 ### Verify with a deliberate reboot
 
 Run the drill in `deploy/launchd/README.md` §"Verify with a deliberate reboot", at least

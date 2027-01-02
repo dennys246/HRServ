@@ -59,6 +59,9 @@ Try these first, in order:
 3. **Is HRServ running?** `curl -sS https://api.hrfunc.org/healthz`
 4. **Restart the stack** if the host is alive but the services are wedged:
    `dc restart`. On a Mac, check `type dc` first.
+5. **On a Mac, is the VM coming back by itself?** If `colima list` says `default` is
+   `Stopped`, read the end of `/opt/hrserv/logs/launchd-colima.log`. After "the VM died",
+   give it three minutes. After "needs a person", it will not come back alone.
 
 Failover is only the answer if the current primary is truly gone or so degraded that
 restarting it isn't an option. Replication is asynchronous, so an upload that arrived in the
@@ -105,6 +108,11 @@ It must stop now **and not come back as a primary on its next boot.**
    - Linux: `sudo systemctl disable hrserv`
    - macOS: `sudo launchctl disable system/com.hrfunc.hrserv`, then
      `sudo launchctl bootout system/com.hrfunc.hrserv`. "No such process" from the second is fine.
+   - macOS, if `colima list` does not say `Running` for `default`: item 3 can't work, and the
+     VM can come back by itself and bring the old containers with it. Do the same two commands
+     for `system/com.hrfunc.colima`. When you next start that VM
+     (`colima start --activate=false`), do item 3 at once. The VM's heartbeat stops with that
+     job, so pause its check in healthchecks.io.
 3. Stop its stack: `dc down` (never `-v`). On a Mac, bare `docker compose` may reach a
    co-tenant's engine and leave HRServ running; the alias names the right one. Confirm with
    `dc ps`.
@@ -315,8 +323,9 @@ copy.
 4. Start it and check it (Steps 9 and 10 there). Its `/healthz` must say `"status":"ok"` and
    `replica`; `degraded` means its role and database don't match (`docs/OPERATIONS.md`).
 5. Undo the fence: `sudo systemctl enable hrserv`, or
-   `sudo launchctl enable system/com.hrfunc.hrserv`. Then do Step 9.5 or 9.5-mac, including
-   the reboot drill.
+   `sudo launchctl enable system/com.hrfunc.hrserv`, and the same for
+   `system/com.hrfunc.colima` if Step 1 disabled it. Then do Step 9.5 or 9.5-mac, including
+   the reboot drill. A paused VM check resumes at the first heartbeat after it.
 6. If it had a `hrserv_pg_data_primary` volume, that is the old database. Keep it until you
    are sure nothing in it is missing from the new primary, then ask the owner before
    deleting it.
