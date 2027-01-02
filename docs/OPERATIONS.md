@@ -157,8 +157,11 @@ for a tag it already has. To upgrade:
 1. Read the [release notes](https://github.com/cloudflare/cloudflared/blob/master/RELEASE_NOTES)
    from the pinned version to the new one.
 2. Change the tag in both role files and in the table in `docs/ARCHITECTURE.md`, in one pull
-   request. `tests/test_deploy_artifacts.py` fails if the three disagree. Prepare the pull
-   request that puts the old tag back at the same time, and leave it unmerged.
+   request. `tests/test_deploy_artifacts.py` fails if the three disagree. Merge it only when
+   the rollout follows straight away: after the merge, any `dc up -d` on a node upgrades it.
+   Once it is merged, and before step 3, open the pull request that puts the old tag back in
+   the same three files, from a new branch off `main`, with its checks and reviews done, and
+   leave it unmerged.
 3. Roll it out on the replica first. Run the `git pull` from "To pull new code" above, with
    the checks that section puts around it, but not its `dc build` or `dc up -d`. Then:
 
@@ -174,19 +177,24 @@ for a tag it already has. To upgrade:
    dc logs --tail 50 cloudflared
    ```
 
-   Want four `Registered tunnel connection` lines, and the replica's `/healthz` answering
-   through its own hostname if it has one. `--no-deps` keeps this from also replacing
+   Want four `Registered tunnel connection` lines that say `protocol=quic`, one
+   `Updated to new configuration` line (the routes arrived from Cloudflare), and the replica's
+   `/healthz` answering through its own hostname if it has one. Leave the replica on the new
+   version for a few hours and read the log again before going on: a tunnel that registers can
+   still drop later. `--no-deps` keeps this from also replacing
    `hrserv` or `postgres`.
 4. Then the primary, the same way. Its tunnel is down for a few seconds while the container is
    replaced, and uploads fail for that time. Afterwards check `https://api.hrfunc.org/healthz`,
    and have the owner send one upload through the site. It writes a real row, and it is the
    first real test of the new version: every upload depends on the Cloudflare Access header the
    tunnel carries, `/healthz` does not use it, and a replica refuses uploads, so step 3 cannot
-   show it working.
+   show it working. Have the owner also send one file over the size limit: the site should
+   refuse it as too large, not with a gateway error. That refusal closes the connection without reading the body, and
+   writes no row.
 
 To go back, merge the pull request from step 2 and roll it out with the same commands, on the
 primary first: the old version is already proven on both nodes. Until then uploads stay broken
-if the new version broke them, which is why it is prepared first. Never check out an older
+if the new version broke them, which is why it is open before any node is touched. Never check out an older
 commit on a node to go back.
 
 ### Check a node's replication rule
