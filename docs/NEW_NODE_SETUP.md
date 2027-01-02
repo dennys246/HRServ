@@ -98,8 +98,10 @@ Before starting, on the new box:
   alias bakes this in). FileVault must be off.
 - Network access to Cloudflare (outbound HTTPS + QUIC on 443) and the
   Tailscale coordination server.
-- ~10 GB free disk for Docker + Postgres data + JSON content. More if
-  growth is anticipated.
+- Disk: at least 40 GB free on the filesystem Docker keeps its data on (Linux), or room on
+  the Mac's disk for a 60 GB Colima VM disk (Step 1). The alert threshold is 10 GB free
+  (`docs/MONITORING.md` §"Disk space on the primary"), so a node needs room well above it:
+  on 2026-12-31 big-mac-mini had 12 GB in use on its VM disk, almost none of it the database.
 - An SSH path you (the operator) can reach.
 
 On the current primary, you need:
@@ -115,7 +117,8 @@ On the current primary, you need:
 # OS / arch:
 uname -a
 
-# Free disk:
+# Free disk. Want at least 40 GB on Linux. If /var/lib/docker is or will be on its own
+# filesystem, measure that one instead:
 df -h /
 
 # Anything already on the ports we'll need? (5432, 8000, 80, 443)
@@ -131,8 +134,11 @@ macOS notes: `ss` doesn't exist — use
 (HRServ's host bind is 15432 on macOS, per `docker/docker-compose.macos.yml` —
 a busy 5432 is fine and expected if the box hosts other projects). Also
 check for container-side squatters: `docker --context colima ps --format '{{.Names}}\t{{.Ports}}'`.
-And `df -h /` measures the Mac's disk; the actual capacity bound for
-Postgres is the Colima VM disk you'll size in Step 1 (`--disk 20`).
+And `df -h /` measures the Mac's disk, which only has to hold the VM's disk. What bounds
+Postgres is the Colima VM disk you'll size in Step 1 (`--disk 60`). It can be grown later
+but not shrunk. Once the stack is up, measure it from inside the container, as
+`docs/MONITORING.md` §"Disk space on the primary" says: `colima ssh -- df -h /` reports the
+VM's small root disk, not the data disk.
 
 If 5432 is occupied by a host-level Postgres, follow `PHASE_2A` Step 0a
 (`sudo systemctl stop postgresql && sudo systemctl disable postgresql`)
@@ -160,7 +166,7 @@ brew install colima docker docker-compose docker-buildx
 # the host's current Docker context, which co-tenant projects pin (see
 # deploy/launchd/README.md "Key macOS differences" item 4). HRServ always
 # addresses its engine as `docker --context colima` instead.
-colima start --activate=false --cpu 2 --memory 4 --disk 20 --mount ~:w --mount /opt/hrserv:w
+colima start --activate=false --cpu 2 --memory 4 --disk 60 --mount ~:w --mount /opt/hrserv:w
 docker compose version
 docker buildx version   # REQUIRED: the hrserv image build uses BuildKit
                         # (RUN --mount); Homebrew's docker doesn't bundle
