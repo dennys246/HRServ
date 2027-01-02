@@ -7,8 +7,8 @@ scripts are syntactically valid bash with the invariants the runbook
 documents (bounded waits, correct compose files), and the macOS compose
 override actually overrides the tailnet-IP port bind that cannot work under
 Colima. The deliberate-reboot drill in deploy/launchd/README.md is the real
-integration test. One test here is for every node: both role compose files
-cap every service's log.
+integration test. Two tests here are for every node: both role compose files
+cap every service's log, and both pin one cloudflared version.
 """
 
 from __future__ import annotations
@@ -560,3 +560,36 @@ def test_every_service_caps_its_log(role_file: str) -> None:
             "driver": "json-file",
             "options": {"max-size": "10m", "max-file": "5"},
         }, f"{role_file}: {name} does not have the 5 x 10 MB log cap"
+
+
+def test_cloudflared_is_pinned_to_one_version() -> None:
+    """`latest` is whatever a node last pulled: two nodes, or one node before and after a
+    rebuild, could run different versions with nothing in the repository saying so."""
+    services = {
+        role_file: yaml.safe_load((REPO_ROOT / "docker" / role_file).read_text())["services"][
+            "cloudflared"
+        ]
+        for role_file in ROLE_FILES
+    }
+    images = {role_file: service["image"] for role_file, service in services.items()}
+    assert len(set(images.values())) == 1, f"the role files pin different versions: {images}"
+    image = next(iter(images.values()))
+    assert re.fullmatch(r"cloudflare/cloudflared:\d{4}\.\d{1,2}\.\d+", image), (
+        f"{image} is not an exact cloudflared version"
+    )
+    for role_file, service in services.items():
+        assert "--no-autoupdate" in service["command"], (
+            f"{role_file}: cloudflared may replace itself with a newer version"
+        )
+    override = "\n".join(
+        line
+        for line in MACOS_OVERRIDE.read_text().splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    assert "cloudflared" not in override, (
+        "the macOS override now touches cloudflared: check it does not change the image"
+    )
+    architecture = (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text()
+    assert re.findall(r"cloudflare/cloudflared:[^\s|]+", architecture) == [image], (
+        f"docs/ARCHITECTURE.md does not name {image}, or names another version too"
+    )

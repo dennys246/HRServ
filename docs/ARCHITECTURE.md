@@ -120,7 +120,7 @@ but seq-scans.
 |---|---|---|---|
 | `postgres` | postgres:16.16-trixie | Linux: `${TAILSCALE_IP}:5432`; macOS: `127.0.0.1:15432` | Never public |
 | `hrserv` | hrserv:local (built locally) | 8000 internal only | uvicorn `--workers 1` |
-| `cloudflared` | cloudflare/cloudflared:latest | none (outbound only) | Authenticates with `TUNNEL_TOKEN` |
+| `cloudflared` | cloudflare/cloudflared:2026.6.1 | none (outbound only) | Authenticates with `TUNNEL_TOKEN` |
 
 Compose project name is `hrserv` (intentionally role-agnostic — survives
 role flips).

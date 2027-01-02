@@ -98,7 +98,9 @@ services:
     # No published ports — cloudflared reaches it over the compose network.
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    # One exact version, the same in both role files: `latest` is whatever a node last pulled.
+    # To upgrade: docs/OPERATIONS.md, "Upgrade cloudflared".
+    image: cloudflare/cloudflared:2026.6.1
     restart: unless-stopped
     logging: *logging
     depends_on:

@@ -136,13 +136,58 @@ database, and uploads fail for some seconds. `dc up -d hrserv` and `dc up -d clo
 do the same, since they bring the services they depend on up to date. Run
 `scripts/configure_pg_hba.sh --check` first: Postgres will not start on a bad rule file. A
 replica reconnects by itself. For a new version, read its release notes first, and update a
-replica before its primary. Run `dc pull postgres` straight after `git pull`: a reboot in between would
-otherwise keep the node down until the download finishes.
+replica before its primary. Whenever a pull changes an image tag in the role file, run `dc pull postgres` or
+`dc pull cloudflared` straight after `git pull`. A boot stops the stack before it starts it, so a
+node that reboots in between has nothing running until the download succeeds: the Mac's boot
+job retries, a Linux node's does not and stays down until someone restarts it. A changed tag
+replaces that container at the next `dc up -d` even when the image behind it is the same: for
+`cloudflared` the tunnel is down for a few seconds.
 
 If the new code needs a value in `docker/.env` that the node doesn't have yet, add it before
 `dc up -d`: the old container is replaced either way, and `hrserv` won't start without it. The
 first such release is the Access token check, which needs `CF_ACCESS_TEAM_DOMAIN` and
 `CF_ACCESS_AUD` (§"Cloudflare Access token check").
+
+### Upgrade cloudflared
+
+Both role files pin one `cloudflare/cloudflared` version. A node never changes version by
+itself: the container runs with `--no-autoupdate`, and `dc up -d` does not pull a newer image
+for a tag it already has. To upgrade:
+
+1. Read the [release notes](https://github.com/cloudflare/cloudflared/blob/master/RELEASE_NOTES)
+   from the pinned version to the new one.
+2. Change the tag in both role files and in the table in `docs/ARCHITECTURE.md`, in one pull
+   request. `tests/test_deploy_artifacts.py` fails if the three disagree. Prepare the pull
+   request that puts the old tag back at the same time, and leave it unmerged.
+3. Roll it out on the replica first. Run the `git pull` from "To pull new code" above, with
+   the checks that section puts around it, but not its `dc build` or `dc up -d`. Then:
+
+   ```bash
+   dc pull cloudflared
+   ```
+
+   ```bash
+   dc up -d --no-deps cloudflared
+   ```
+
+   ```bash
+   dc logs --tail 50 cloudflared
+   ```
+
+   Want four `Registered tunnel connection` lines, and the replica's `/healthz` answering
+   through its own hostname if it has one. `--no-deps` keeps this from also replacing
+   `hrserv` or `postgres`.
+4. Then the primary, the same way. Its tunnel is down for a few seconds while the container is
+   replaced, and uploads fail for that time. Afterwards check `https://api.hrfunc.org/healthz`,
+   and have the owner send one upload through the site. It writes a real row, and it is the
+   first real test of the new version: every upload depends on the Cloudflare Access header the
+   tunnel carries, `/healthz` does not use it, and a replica refuses uploads, so step 3 cannot
+   show it working.
+
+To go back, merge the pull request from step 2 and roll it out with the same commands, on the
+primary first: the old version is already proven on both nodes. Until then uploads stay broken
+if the new version broke them, which is why it is prepared first. Never check out an older
+commit on a node to go back.
 
 ### Check a node's replication rule
 
