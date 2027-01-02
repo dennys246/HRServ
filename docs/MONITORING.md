@@ -80,13 +80,36 @@ tunnel also send a test upload through hrfunc.org.
 refused. `docs/OPERATIONS.md` §"Cloudflare Access token check" has the two checks to make
 after changing those values.
 
+## Before adding a healthchecks.io check
+
+Connect healthchecks.io to the owner's phone first: in the project that holds the checks, open
+Integrations and add Pushover and email. Without an integration a check still turns "down" on
+the website, but nobody gets a message. That was the state of the Mac VM check when it was first
+set up on 2027-01-01, and it was noticed only because the owner looked for the message of a
+drill. Integrations belong to one project, so a check in another project needs its own.
+
+For every check, see that the integrations are on under its Notification Methods, then make it
+fail once and wait for the message on the phone. Seeing the event on the website is not enough.
+The check must be up first: one that is already down, new or paused can stay silent. Run the
+line for that check on the machine that sends its pings:
+
+```bash
+(. ~/.hrserv/vm.env; curl -fsS -m 10 -d test "$VM_PING_URL/fail")
+(. ~/.hrserv/replica.env; curl -fsS -m 10 -d test "$REPLICA_PING_URL/fail")
+(. ~/.hrserv/backup.env; curl -fsS -m 10 -d test "$BACKUP_PING_URL/fail")
+```
+
+The VM and replica checks clear at their next ping, within about 5 minutes. The backup check
+stays down, and so can't report a missed backup, until the next backup succeeds: run
+`/opt/hrserv/scripts/backup.sh` right after the test. Each must then send an "up" message.
+
 ## Backup heartbeat
 
 The nightly backup requests `BACKUP_PING_URL` only after every copy is verified. Use a
 monitor that alerts when the request does NOT arrive (healthchecks.io, or a "heartbeat"
 monitor in BetterStack or UptimeRobot): expect one every 24 hours, with 3 hours' grace, and
-send it to the same contacts as PROD. The URL works like a password, so keep it in
-`backup.env`, not here. Setup: `docs/BACKUP_RESTORE.md`.
+send it to the same contacts as PROD (§"Before adding a healthchecks.io check"). The URL works
+like a password, so keep it in `backup.env`, not here. Setup: `docs/BACKUP_RESTORE.md`.
 
 ## Mac VM alert
 
@@ -118,12 +141,8 @@ mkdir -p ~/.hrserv && chmod 700 ~/.hrserv
 
 Put only the URL there, without `?` or anything after it. The dashboard must then show a ping,
 within 5 minutes, or on a new Mac after the reboot that starts the boot chain: a mistyped URL
-also answers 200, so the log can't tell. Then send one failure by hand and check that the
-message reaches you; the next heartbeat clears it:
-
-```bash
-(. ~/.hrserv/vm.env; curl -fsS -m 10 -d test "$VM_PING_URL/fail")
-```
+also answers 200, so the log can't tell. Then send one failure by hand, as in §"Before adding a
+healthchecks.io check", and wait for both messages on the phone.
 
 No restart is needed if the running `colima-up.sh` is one that has this alert.
 Another service works only if adding `/fail` to its heartbeat URL reports a failure. The URL

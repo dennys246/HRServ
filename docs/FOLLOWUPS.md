@@ -17,7 +17,7 @@ checks in a row, 5 minutes apart.
 10 minutes alerts only if two checks land in it. A primary that fails in short spells, such
 as a restart loop with healthy gaps, alerts only when two checks in a row happen to fail.
 The only witness is a researcher whose upload fails. A Mac VM that dies is the exception: it
-has its own alert (`docs/MONITORING.md` §"Mac VM alert"), once its check is set up. A crash of
+has its own alert (`docs/MONITORING.md` §"Mac VM alert"), set up on big-mac-mini. A crash of
 the whole Mac that is over within 15 minutes does not trigger that one either.
 
 **Why deferred:** The owner's decision, 2026-12-31: alerting on the first failed check could
@@ -49,24 +49,31 @@ down to this part, until the Mac has come back by itself from a real power loss,
 deliberate one while it is a replica. `pmset -g | grep autorestart` showing 1 is a
 precondition, not the proof.
 
-## The Mac's VM watcher has not been through a drill
+## The Mac's VM watcher has not been through a reboot drill
 
 **Where:** `deploy/launchd/bin/colima-up.sh`; the drill in `deploy/launchd/README.md`.
 
-**Symptom:** The script was tested with a stand-in for colima and a throwaway Lima VM, not with
-Colima itself, a reboot or the production Mac. After a VM death the containers return through
+**Symptom:** No Mac has been rebooted since the watcher was added. The crash drill passed on
+big-mac-mini on 2027-01-01: the VM's host agent was killed with SIGKILL, the watcher noticed
+after 35 seconds, and the public `/healthz` answered 200 after 56 seconds with nobody's help.
+Postgres recovered with every row, and the replica was streaming again. healthchecks.io recorded
+the failure and the recovery, but had no integration yet, so no message went out; after one was
+added, a failure sent by hand and the next heartbeat both reached the owner's phone.
+
+That was one crash, with no upload known to be running. The containers return through
 `restart: unless-stopped`, without the clean `down`/`up` that `hrserv-up.sh` does at boot to
 avoid a race with the network (`docs/OPERATIONS.md`, "Cloudflare 502 or 503 after a host
-reboot"). That recovery is not proven. The watcher exists only because `colima start
+reboot"), so one pass does not rule that race out. Giving up at the fourth death in an hour is
+tested only with a stand-in for colima. The watcher exists only because `colima start
 --foreground` does not notice a dead VM; that is not reported to Colima yet.
 
-**Why deferred:** Each drill takes uploads down for about two minutes and restarts a
-co-tenant's containers, so the owner picks the time.
+**Why deferred:** A reboot also takes down a co-tenant's VM, which did not come back by itself on
+2026-12-30. The drills wait until the co-tenant's fix for that is installed on the Mac.
 
-**Resolve when:** with the new script running, the reboot drill has passed twice in a row, and
-a killed VM (SIGKILL to the PID in `~/.colima/_lima/colima/ha.pid`) has ended in a 200 from
-the public `/healthz` with nobody's help, and in a "down" and then an "up" message to the owner. Then add the VM
-alert to the monitors `README.md` lists. Remove the watcher if Colima learns to do this.
+**Resolve when:** in two parts. (1) Reboot: with the new script running, the reboot drill has
+passed twice in a row. (2) Crash: keep this entry, cut down to this part, until a real VM death
+has ended in a 200 from the public `/healthz` with nobody's help, or the owner accepts the one
+drill as enough. Remove the watcher if Colima learns to notice a dead VM.
 
 ## A slow VM shutdown during a restart can leave the Mac's VM down
 

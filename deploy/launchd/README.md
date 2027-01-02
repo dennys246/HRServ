@@ -378,9 +378,10 @@ this node has none). This section stays for any Mac still set up the old way.
   nothing: it always reaches the primary.
 - **The VM stopped by itself**: `colima-up.sh` checks it every 15 seconds. About 45 seconds
   after it dies, the script ends colima with an error and launchd starts the VM again. The
-  containers should come back with it, but without the clean `down`/`up` of a boot, and that
-  is not proven yet: check `/healthz`, and if it is not 200, bring the stack up with the
-  `com.hrfunc.hrserv` command above. Lima's last log lines are kept in `logs/vm-death-<time>.log`:
+  containers come back with it, but without the clean `down`/`up` of a boot. That worked in the
+  one crash drill so far (`docs/FOLLOWUPS.md`, "The Mac's VM watcher"). Check `/healthz` all the
+  same, and if it is not 200, bring the stack up with the `com.hrfunc.hrserv` command above.
+  Lima's last log lines are kept in `logs/vm-death-<time>.log`:
   read them, because each death cuts Postgres off mid-write. The owner is alerted each time, if
   `~/.hrserv/vm.env` is set up (`docs/MONITORING.md` §"Mac VM alert"). If it dies a fourth
   time within an hour, the script leaves the VM down and logs "needs a person"; restart it as above once you know why.
