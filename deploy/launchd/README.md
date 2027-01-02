@@ -19,7 +19,7 @@ hang.
 | Container runtime at boot | `docker.service` (systemd) | `com.hrfunc.colima.plist` → `bin/colima-up.sh` → `colima start --foreground --activate=false` |
 | Wait for tailnet IP first | `ExecStartPre=tailscale wait` drop-in, `TimeoutStartSec=120` | poll loop in `colima-up.sh` for the *specific* `TAILSCALE_IP` from `docker/.env`, 120s bound, launchd retries every 30s |
 | Clean stack up on boot | `hrserv.service` (oneshot: `dc down && dc up -d`) | `com.hrfunc.hrserv.plist` → `bin/hrserv-up.sh` (waits for dockerd, then `compose down && up -d`) |
-| Runtime crash recovery | compose `restart: unless-stopped` | same (unchanged jurisdiction split — see comments in `hrserv.service`) |
+| Runtime crash recovery | compose `restart: unless-stopped` | same for containers (see comments in `hrserv.service`); nothing restarts the VM itself (`docs/FOLLOWUPS.md`) |
 | Ordering between units | `After=`/`Requires=` | launchd has no dependency graph — ordering is enforced by the wait loops in the scripts |
 
 Both daemons are **LaunchDaemons** (start at boot, before login — no
@@ -44,8 +44,9 @@ because Colima's VM state and the docker socket live in the operator's home.
      - location: /opt/hrserv
        writable: true
    ```
-   then `colima stop && colima start --activate=false` (restarts every
-   container in the VM, co-tenant projects included). `install.sh` verifies
+   then restart the VM (every container in it restarts, co-tenant projects
+   included): `colima stop && colima start --activate=false` before the daemons
+   are loaded, §"Restart the Colima VM" after. `install.sh` verifies
    this when the VM is running: `colima ssh -- test -f /opt/hrserv/docker/docker-compose.replica.yml`.
 1. **Postgres can't bind the tailnet IP under Colima.** dockerd runs inside a
    Lima VM where `${TAILSCALE_IP}` doesn't exist on any interface, so the role
@@ -187,7 +188,9 @@ them as commands, which fail harmlessly. Every real command still runs.
 ```bash
 cd /opt/hrserv
 launchctl print system/com.hrfunc.colima | grep -E 'state|last exit code'
-# want: state = running
+colima list
+# want: state = running, and `default` Running. The first alone is weak: it stays
+# "running" after the VM has stopped.
 
 launchctl print system/com.hrfunc.hrserv | grep -E 'state|last exit code'
 # want: state = not running, last exit code = 0 (oneshot, already exited).
@@ -349,6 +352,30 @@ this node has none). This section stays for any Mac still set up the old way.
   command prints nothing, the script is the older one: its role is whatever is inside it,
   the replica file unless edited. Stop and tell the owner before restarting.
   `sudo launchctl kickstart -k system/com.hrfunc.hrserv`
+- **Restart the Colima VM**, or start it after a `colima stop`. Ask the owner first: every
+  container in the VM restarts, a co-tenant's included, and this node is down until its stack
+  is back. Check the role, as above, and check that `colima list` does not say `Broken` for
+  `default`; if it does, stop and tell the owner.
+  ```bash
+  launchctl print system/com.hrfunc.colima > /dev/null && colima stop && sudo launchctl kickstart -k system/com.hrfunc.colima
+  ```
+  If it says the service could not be found, the daemon is not loaded (it is from the first
+  reboot after `install.sh`) and nothing was stopped: run
+  `colima stop && colima start --activate=false`, then `dc up -d`.
+
+  The `-k` is required. The `colima start --foreground` process that launchd runs stays alive
+  after a `colima stop`, so launchd still counts the job as running and a plain `kickstart`
+  does nothing (uploads were down 7 minutes on 2026-12-31 because of this).
+
+  Wait until `/opt/hrserv/logs/launchd-colima.log` ends with a new "keeping Colima in the
+  foreground" line; `Running` in `colima list` comes earlier, before Docker is ready. Then
+  bring the stack up with the `com.hrfunc.hrserv` command above and check `/healthz` with the
+  `dc exec` command in `docs/OPERATIONS.md` §"Quick health check". On the primary the public
+  address must answer 200 too, because only that goes through the tunnel. On a replica it says
+  nothing: it always reaches the primary.
+- **The VM is down but launchd says `com.hrfunc.colima` is running**: same cause. That process
+  waits for a stop signal and does not watch the VM, so launchd does not restart a VM that
+  dies. Restart it as above.
 - **`hrserv-up.sh` logs "replication rule is missing or malformed"**: the boot script
   checks `docker/postgres/node/pg_hba.conf` before it touches Docker, and launchd retries
   every 30 seconds. See `docs/OPERATIONS.md` §"Check a node's replication rule". Writing a

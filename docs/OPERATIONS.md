@@ -342,7 +342,9 @@ Work through these before suspecting recent PRs. On 2026-05-15 we lost about
    `sudo systemctl restart docker` if that fails; macOS uses `launchctl`. If it recurs
    on Linux with the wait-for-tailscale drop-in installed, confirm the drop-in ran:
    `journalctl -u docker -b 0 | grep 'tailscale wait'`.
-2. **502 or 1033 with no host change:** suspect the tunnel. Check
+2. **502 or 1033 with no host change:** on a Mac, run `colima list` first. If `default` is not
+   `Running`, the whole stack is down: see `deploy/launchd/README.md` §"Restart the Colima
+   VM". Otherwise suspect the tunnel. Check
    `dc logs --tail 30 cloudflared` for registered connections.
 3. **"Internal server error" from HRServ itself:** check `dc logs hrserv`. Usually
    Postgres is reachable but a query failed. If the log says a column does not exist, new
@@ -457,8 +459,9 @@ a role mismatch instead, and a restart won't fix it: see "`/healthz` is 503" abo
 > up as a primary it must say `docker-compose.primary.yml`; on a promoted replica,
 > `docker-compose.replica.yml`. Then: recovery is
 > `sudo launchctl kickstart -k system/com.hrfunc.hrserv` (the
-> `systemctl restart hrserv` equivalent), escalation is
-> `sudo launchctl kickstart -k system/com.hrfunc.colima`, and the boot
+> `systemctl restart hrserv` equivalent), escalation is restarting the
+> VM and then the stack (`deploy/launchd/README.md` §"Restart the Colima VM";
+> a plain `kickstart` without `-k` does nothing there), and the boot
 > logs live in `/opt/hrserv/logs/launchd-*.log`. Full ladder:
 > `deploy/launchd/README.md` §Troubleshooting.
 

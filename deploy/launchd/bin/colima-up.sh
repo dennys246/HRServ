@@ -92,9 +92,11 @@ if [[ -n "$lima_status" && "$lima_status" != "Stopped" ]] \
     "$LIMACTL_BIN" stop -f colima || true
 fi
 
-# Foreground so launchd owns the VM lifecycle (same invocation brew services
-# uses). If the VM is already running, colima exits 0 and, per
-# SuccessfulExit=false, launchd leaves it alone.
+# Foreground so that launchd's stop signal shuts the VM down cleanly (same
+# invocation brew services uses). The process does not watch the VM: if the VM
+# dies, it stays up and launchd does nothing (docs/FOLLOWUPS.md). If the VM is
+# already running, colima exits 0 and, per SuccessfulExit=false, launchd leaves
+# it alone.
 #
 # --activate=false: this host is shared (AvServ, Reflect, HRServ), and the
 # co-tenancy rule since 2026-09-30 is that no project changes the host's

@@ -97,11 +97,12 @@ def test_plist_program_is_a_repo_script(name: str) -> None:
 @pytest.mark.parametrize("name", PLIST_NAMES)
 def test_daemons_retry_until_first_success(name: str) -> None:
     plist = _load_plist(name)
-    # SuccessfulExit=false on both: relaunch on failure (colima: crashed VM
-    # or tailnet-wait timeout; hrserv: dockerd-wait timeout), but leave a
-    # clean exit alone — after hrserv's first successful down/up, runtime
-    # crash recovery belongs to compose `restart: unless-stopped`, and an
-    # operator's deliberate `colima stop` must stay stopped.
+    # SuccessfulExit=false on both: relaunch on failure (colima: failed
+    # start or tailnet-wait timeout; hrserv: dockerd-wait timeout), but leave
+    # a clean exit alone — after hrserv's first successful down/up, runtime
+    # crash recovery belongs to compose `restart: unless-stopped`. Colima's
+    # process does not watch the VM, so this does not cover a VM that dies
+    # later (docs/FOLLOWUPS.md).
     assert plist["KeepAlive"] == {"SuccessfulExit": False}
     # A failing wait loop must back off, not hot-loop.
     assert plist["ThrottleInterval"] >= 10

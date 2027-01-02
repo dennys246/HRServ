@@ -100,6 +100,8 @@ if sudo -u "$OPERATOR" -H /opt/homebrew/bin/colima status >/dev/null 2>&1; then
         echo "null) and /opt/hrserv to the mounts: list in ~/.colima/default/colima.yaml" >&2
         echo "(listing mounts REPLACES the defaults), then colima stop &&" >&2
         echo "colima start --activate=false (never let colima switch the host context)." >&2
+        echo "If com.hrfunc.colima is already loaded, restart the VM as in" >&2
+        echo "deploy/launchd/README.md, \"Restart the Colima VM\", instead." >&2
         fail=1
     fi
 else
