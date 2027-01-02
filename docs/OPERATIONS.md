@@ -188,9 +188,21 @@ for a tag it already has. To upgrade:
    and have the owner send one upload through the site. It writes a real row, and it is the
    first real test of the new version: every upload depends on the Cloudflare Access header the
    tunnel carries, `/healthz` does not use it, and a replica refuses uploads, so step 3 cannot
-   show it working. Have the owner also send one file over the size limit: the site should
-   refuse it as too large, not with a gateway error. That refusal closes the connection without reading the body, and
-   writes no row.
+   show it working. Then read the primary's tunnel log:
+
+   ```bash
+   dc logs --since 10m cloudflared | grep ERR
+   ```
+
+   Want nothing. Any line, or an upload that fails, means going back.
+
+   This does not test HRServ's own refusal of an upload over the size limit. The site checks
+   the same limit before it forwards a file (the 413 row in §"Render-side ops"), so no
+   researcher can reach that refusal, and testing it takes a direct request with the site's
+   credentials: the owner's decision. For a body far over the limit HRServ answers and closes
+   the connection without reading it, which a new cloudflared could carry differently; the
+   last time it was seen working is in `docs/FOLLOWUPS.md`, "Nothing watches for new
+   cloudflared releases".
 
 To go back, merge the pull request from step 2 and roll it out with the same commands, on the
 primary first: the old version is already proven on both nodes. Until then uploads stay broken
